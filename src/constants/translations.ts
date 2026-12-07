@@ -1,0 +1,210 @@
+export type Language = 'sr' | 'en';
+
+export interface Translation {
+  navShopping: string;
+  navSettings: string;
+  brand: string;
+  heroTitle: string;
+  heroSubtitle: string;
+  listCountSuffix: string;
+  addLabel: string;
+  itemPlaceholder: string;
+  addButton: string;
+  activeTitle: string;
+  boughtTitle: string;
+  emptyTitle: string;
+  emptySubtitle: string;
+  noActiveTitle: string;
+  noActiveSubtitle: string;
+  syncChecking: string;
+  syncDisconnected: string;
+  syncInProgress: string;
+  syncCompleted: string;
+  syncFailed: string;
+  syncNow: string;
+  syncConnect: string;
+  loadError: string;
+  saveError: string;
+  retry: string;
+  removeItem: string;
+  settingsTitle: string;
+  languageTitle: string;
+  languageSubtitle: string;
+  languageSerbian: string;
+  languageEnglish: string;
+  driveTitle: string;
+  driveStatus: string;
+  driveDescription: string;
+  driveSetupTitle: string;
+  driveSetupStepOne: string;
+  driveSetupStepTwo: string;
+  driveSetupStepThree: string;
+  driveSetupStepFour: string;
+  driveDevelopmentBuildNote: string;
+  driveCreateTitle: string;
+  driveCreateDescription: string;
+  driveCreateButton: string;
+  driveJoinTitle: string;
+  driveJoinDescription: string;
+  driveFilePlaceholder: string;
+  driveJoinButton: string;
+  drivePartnerEmailPlaceholder: string;
+  driveShareButton: string;
+  driveDisconnectButton: string;
+  driveConnectedAccount: string;
+  driveConnectionDescription: string;
+  driveCreatedMessage: string;
+  driveJoinedMessage: string;
+  driveSharedMessage: string;
+  driveDisconnectedMessage: string;
+  driveActionError: string;
+  driveLoadError: string;
+  localTitle: string;
+  localDescription: string;
+  preferenceError: string;
+}
+
+export const translations: Record<Language, Translation> = {
+  sr: {
+    navShopping: 'Lista',
+    navSettings: 'Podešavanja',
+    brand: 'PARTNERKO',
+    heroTitle: 'Šta nam treba?',
+    heroSubtitle: 'Sve što vam treba, na jednoj zajedničkoj listi.',
+    listCountSuffix: 'na listi',
+    addLabel: 'Dodaj namirnicu',
+    itemPlaceholder: 'Npr. mleko ili hleb',
+    addButton: 'Dodaj',
+    activeTitle: 'Za kupovinu',
+    boughtTitle: 'Kupljeno',
+    emptyTitle: 'Lista je prazna',
+    emptySubtitle: 'Dodajte prvu stvar koju treba kupiti.',
+    noActiveTitle: 'Sve je obavljeno',
+    noActiveSubtitle: 'Dodajte još nešto kada vam zatreba.',
+    syncChecking: 'Proverava se zajednička lista…',
+    syncDisconnected:
+      'Lista se čuva samo na ovom telefonu. Povežite Drive u podešavanjima za deljenje.',
+    syncInProgress: 'Sinhronizacija…',
+    syncCompleted: 'Lista je sinhronizovana.',
+    syncFailed: 'Sinhronizacija nije uspela. Izmene su sačuvane na ovom telefonu.',
+    syncNow: 'Sinhronizuj sada',
+    syncConnect: 'Poveži Drive',
+    loadError: 'Lista nije mogla da se učita. Pokušajte ponovo.',
+    saveError: 'Izmena nije sačuvana. Pokušajte ponovo.',
+    retry: 'Pokušaj ponovo',
+    removeItem: 'Ukloni stavku',
+    settingsTitle: 'Podešavanja',
+    languageTitle: 'Jezik aplikacije',
+    languageSubtitle: 'Izaberite jezik koji vam najviše odgovara.',
+    languageSerbian: 'Srpski',
+    languageEnglish: 'English',
+    driveTitle: 'Zajednička lista',
+    driveStatus: 'Google Drive nije povezan',
+    driveDescription:
+      'Stavke se trenutno čuvaju na ovom telefonu. Za deljenje liste potreban je Google OAuth i pristup zajedničkom Drive fajlu.',
+    driveSetupTitle: 'Šta je potrebno za sinhronizaciju',
+    driveSetupStepOne: 'Napraviti Google Cloud projekat i uključiti Drive API.',
+    driveSetupStepTwo: 'Podesiti OAuth klijente za Android, iOS i veb aplikaciju.',
+    driveSetupStepThree:
+      'Dodati javne ID-jeve u EAS i .env.local, pa napraviti razvojnu verziju u oblaku.',
+    driveSetupStepFour:
+      'Povezati fajl, pozvati partnerov nalog i proveriti sinhronizaciju na oba telefona.',
+    driveDevelopmentBuildNote:
+      'Google prijava zahteva razvojnu verziju aplikacije i ne radi u Expo Go.',
+    driveCreateTitle: 'Napravi zajednički fajl',
+    driveCreateDescription:
+      'Kreiraj Partnerko fajl u svom Drive-u. Možeš da pozoveš partnera nakon povezivanja.',
+    driveCreateButton: 'Poveži Google Drive',
+    driveJoinTitle: 'Pridruži se postojećoj listi',
+    driveJoinDescription:
+      'Unesi Drive link koji ti je partner podelio. Potrebna je dozvola za izmenu.',
+    driveFilePlaceholder: 'Nalepi Google Drive link ili ID fajla',
+    driveJoinButton: 'Poveži listu',
+    drivePartnerEmailPlaceholder: 'Google imejl partnera',
+    driveShareButton: 'Podeli sa partnerom',
+    driveDisconnectButton: 'Prekini vezu na ovom telefonu',
+    driveConnectedAccount: 'Povezan nalog',
+    driveConnectionDescription:
+      'Izmene liste se sinhronizuju preko Drive-a pri otvaranju liste i nakon izmena. Kopija na telefonu radi i bez interneta.',
+    driveCreatedMessage: 'Zajednički fajl je napravljen.',
+    driveJoinedMessage: 'Zajednička lista je povezana.',
+    driveSharedMessage: 'Partneru je poslata pozivnica za uređivanje.',
+    driveDisconnectedMessage: 'Google Drive veza je uklonjena sa ovog telefona.',
+    driveActionError: 'Google Drive radnja nije uspela.',
+    driveLoadError: 'Google Drive veza nije mogla da se učita.',
+    localTitle: 'Radi i bez interneta',
+    localDescription: 'Lista ostaje dostupna na ovom uređaju i bez interneta.',
+    preferenceError: 'Podešavanje nije sačuvano. Pokušajte ponovo.',
+  },
+  en: {
+    navShopping: 'List',
+    navSettings: 'Settings',
+    brand: 'PARTNERKO',
+    heroTitle: 'What do we need?',
+    heroSubtitle: 'Everything you need, on one shared list.',
+    listCountSuffix: 'on your list',
+    addLabel: 'Add an item',
+    itemPlaceholder: 'e.g. milk or bread',
+    addButton: 'Add',
+    activeTitle: 'To buy',
+    boughtTitle: 'Bought',
+    emptyTitle: 'Your list is empty',
+    emptySubtitle: 'Add the first thing you need to pick up.',
+    noActiveTitle: 'All done',
+    noActiveSubtitle: 'Add something else whenever you need it.',
+    syncChecking: 'Checking the shared list…',
+    syncDisconnected:
+      'This list is only saved on this phone. Connect Drive in Settings to share it.',
+    syncInProgress: 'Syncing…',
+    syncCompleted: 'The list is up to date.',
+    syncFailed: 'Sync failed. Your changes are saved on this phone.',
+    syncNow: 'Sync now',
+    syncConnect: 'Connect Drive',
+    loadError: 'Could not load the list. Please try again.',
+    saveError: 'Your change was not saved. Please try again.',
+    retry: 'Retry',
+    removeItem: 'Remove item',
+    settingsTitle: 'Settings',
+    languageTitle: 'App language',
+    languageSubtitle: 'Choose the language that feels right.',
+    languageSerbian: 'Srpski',
+    languageEnglish: 'English',
+    driveTitle: 'Shared list',
+    driveStatus: 'Google Drive not connected',
+    driveDescription:
+      'Items are currently saved on this phone. Sharing the list requires Google OAuth and access to a shared Drive file.',
+    driveSetupTitle: 'What is needed for sync',
+    driveSetupStepOne: 'Create a Google Cloud project and enable the Drive API.',
+    driveSetupStepTwo: 'Configure OAuth clients for Android, iOS, and web.',
+    driveSetupStepThree:
+      'Add public client IDs to EAS and .env.local, then build the development app in the cloud.',
+    driveSetupStepFour:
+      'Connect the file, invite your partner’s account, and verify sync on both phones.',
+    driveDevelopmentBuildNote:
+      'Google sign-in requires a development build and does not work in Expo Go.',
+    driveCreateTitle: 'Create a shared file',
+    driveCreateDescription:
+      'Create the Partnerko file in your Drive. You can invite your partner after connecting.',
+    driveCreateButton: 'Connect Google Drive',
+    driveJoinTitle: 'Join an existing list',
+    driveJoinDescription:
+      'Enter the Drive link your partner shared with you. Edit access is required.',
+    driveFilePlaceholder: 'Paste a Google Drive link or file ID',
+    driveJoinButton: 'Connect list',
+    drivePartnerEmailPlaceholder: 'Partner’s Google email',
+    driveShareButton: 'Share with partner',
+    driveDisconnectButton: 'Disconnect on this phone',
+    driveConnectedAccount: 'Connected account',
+    driveConnectionDescription:
+      'List changes sync through Drive when you open the list and after edits. A copy on this phone remains available offline.',
+    driveCreatedMessage: 'The shared file was created.',
+    driveJoinedMessage: 'The shared list was connected.',
+    driveSharedMessage: 'An edit invitation was sent to your partner.',
+    driveDisconnectedMessage: 'Google Drive was disconnected on this phone.',
+    driveActionError: 'The Google Drive action failed.',
+    driveLoadError: 'Could not load the Google Drive connection.',
+    localTitle: 'Works offline',
+    localDescription: 'The list remains available on this device when you are offline.',
+    preferenceError: 'Could not save this setting. Please try again.',
+  },
+} as const;

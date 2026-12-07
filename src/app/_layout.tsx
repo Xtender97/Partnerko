@@ -1,18 +1,20 @@
 import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router';
-import * as SplashScreen from 'expo-splash-screen';
+import { SQLiteProvider } from 'expo-sqlite';
 import { useColorScheme } from 'react-native';
 
-import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import AppTabs from '@/components/app-tabs';
-
-SplashScreen.preventAutoHideAsync();
+import { AppPreferencesProvider } from '@/providers/app-preferences-provider';
+import { initializeDatabase } from '@/storage/database';
 
 export default function TabLayout() {
   const colorScheme = useColorScheme();
   return (
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <AnimatedSplashOverlay />
-      <AppTabs />
+      <SQLiteProvider databaseName="partnerko.db" onInit={initializeDatabase}>
+        <AppPreferencesProvider>
+          <AppTabs />
+        </AppPreferencesProvider>
+      </SQLiteProvider>
     </ThemeProvider>
   );
 }

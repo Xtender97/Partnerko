@@ -1,42 +1,48 @@
 {
   "expo": {
     "name": "Partnerko",
-    "slug": "Partnerko",
+    "slug": "partnerko",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/images/icon.png",
+    "icon": "./assets/images/partnerko-icon.png",
     "scheme": "partnerko",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/expo.icon"
+      "icon": "./assets/images/partnerko-icon.png"
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/images/android-icon-foreground.png",
-        "backgroundImage": "./assets/images/android-icon-background.png",
-        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+        "backgroundColor": "#F5F2E9",
+        "foregroundImage": "./assets/images/partnerko-mark.png",
+        "monochromeImage": "./assets/images/partnerko-mark.png"
       },
       "predictiveBackGestureEnabled": false
     },
     "web": {
       "output": "server",
-      "favicon": "./assets/images/favicon.png"
+      "favicon": "./assets/images/partnerko-icon.png"
     },
     "plugins": [
       "expo-router",
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#208AEF",
-          "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76
+          "backgroundColor": "#F5F2E9",
+          "image": "./assets/images/partnerko-mark.png",
+          "imageWidth": 112
         }
-      ]
+      ],
+      "expo-sqlite",
+      "expo-dev-client"
     ],
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
+    },
+    "extra": {
+      "eas": {
+        "projectId": "050a36a5-4256-4c34-adc8-55915ccffa8d"
+      }
     }
   }
 }

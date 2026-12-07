@@ -1,56 +1,101 @@
-# Welcome to your Expo app 👋
+# Partnerko
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Partnerko is a bilingual (Serbian and English) household app for sharing everyday plans and spending. Phase 1 starts with a simple shopping list.
+
+## Phase 1 status
+
+- Add, remove, and mark shopping items as bought.
+- Shopping items and language preference are stored locally with Expo SQLite and remain available after restarting the app.
+- Google OAuth and Drive access use `react-native-nitro-google-signin`; shared-file creation, invitations, joining, and list sync are implemented.
+- Shopping items remain available locally and sync with the shared Drive file when the list opens, after changes, or when **Sync now** is tapped. Sync errors leave local edits intact.
+- Concurrent item changes merge by their update timestamps; deletions remain as tombstones, and sync verifies writes and retries when it sees another change. Drive is not a transactional real-time sync service, so verify simultaneous edits and two-phone convergence before relying on it.
 
 ## Get started
 
-1. Install dependencies
-
-   ```bash
-   npm install
-   ```
-
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+Use Node.js 22.13+ (the project `.nvmrc` selects Node 22; Expo SDK 58 also supports 24.3+, 26+, and 27+). With nvm, run:
 
 ```bash
-npm run reset-project
+nvm install
+nvm use
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+Install dependencies:
 
-### Other setup steps
+```bash
+npm install
+```
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+Start the Expo development server:
 
-## Learn more
+```bash
+npx expo start
+```
 
-To learn more about developing your project with Expo, look at the following resources:
+Open the app on an iOS or Android device with Expo Go, or press `w` to open the web preview. The app uses Expo Router; routes live in `src/app/`.
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+## EAS cloud builds
 
-## Join the community
+Native builds run on EAS Build; this project does not use local Android or iOS build commands. Sign in and link the project to your Expo account once:
 
-Join our community of developers creating universal apps.
+```bash
+npx eas-cli@latest login
+npx eas-cli@latest init
+```
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+Because the project uses dynamic [app.config.js](./app.config.js), add the project ID returned by `eas init` to its returned config:
+
+```js
+extra: {
+  ...expoConfig.extra,
+  eas: {
+    ...expoConfig.extra?.eas,
+    projectId: 'YOUR_EAS_PROJECT_ID',
+  },
+},
+```
+
+After linking the project, add `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` to the **development** environment as a plaintext variable (and `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID` if building for iOS):
+
+```bash
+npx eas-cli@latest env:set --name EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID --value "your-web-client-id.apps.googleusercontent.com" --environment development --visibility plaintext
+```
+
+The IDs are public identifiers, not secrets. Repeat for the **preview** or **production** environment if you build with those profiles. To run the development client through local Metro, also put the same values in the ignored `.env.local`; this only serves JavaScript and does not build the native app locally.
+
+Then build an installable Android development client in the cloud:
+
+```bash
+npm run android
+```
+
+After installing the APK from the EAS build page, start the JavaScript server for that development client:
+
+```bash
+npm run start:dev-client
+```
+
+The `preview` profile creates an installable APK without developer tools. The `production` profile creates an Android App Bundle for Google Play.
+
+## Google Drive development setup
+
+Google Sign-In uses Nitro Modules and Google's native Credential Manager/Sign-In SDKs, so it **cannot run in Expo Go**. Local shopping-list features still work in Expo Go, but Drive requires a development build.
+
+1. In Google Cloud Console, create a project, enable the Google Drive API, and configure the OAuth consent screen. Add both Google accounts as test users while the app is in testing.
+2. Create a Web OAuth client ID for the native sign-in library. Add `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` to the EAS **development** environment and local `.env.local` as a plaintext variable. For iOS, also create an iOS OAuth client for bundle ID `com.partnerko.app` and add `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID` to both environments.
+3. Build the Android development APK with EAS. Use the SHA-1 fingerprint of the EAS signing certificate—not the local debug certificate—to create the Android OAuth client for package `com.partnerko.app`. You can inspect the downloaded APK certificate with Android SDK Build Tools:
+
+   ```bash
+   apksigner verify --print-certs your-app.apk
+   ```
+
+   If you later distribute through Google Play, also register the Play App Signing certificate's SHA-1.
+4. Rebuild the development APK after configuring the Android OAuth client. In Settings, create a shared Drive file and invite your partner by Google email. On the other phone, sign in with the invited account and paste the Drive link from the invitation into **Join an existing list**.
+
+The OAuth IDs and signing certificate must match the installed app. Google Drive file access is limited to the Partnerko file, but the list itself remains device-local until the sync item is implemented.
+
+## Project checks
+
+```bash
+npx expo lint
+npx tsc --noEmit
+```
