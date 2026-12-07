@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -24,6 +25,7 @@ import {
   createSharedShoppingList,
   isGoogleDriveConfigured,
   joinSharedShoppingList,
+  joinSharedShoppingListFromDrivePicker,
   shareSharedShoppingList,
   signOutFromGoogleDrive,
 } from '@/services/google-drive';
@@ -106,7 +108,10 @@ export default function SettingsScreen() {
 
   const joinSharedFile = () =>
     runDriveAction('join', async () => {
-      const connection = await joinSharedShoppingList(sharedFileInput);
+      const connection =
+        Platform.OS === 'android'
+          ? await joinSharedShoppingListFromDrivePicker()
+          : await joinSharedShoppingList(sharedFileInput);
       await saveDriveConnection(db, connection);
       setDriveConnection(connection);
       setSharedFileInput('');
@@ -234,27 +239,40 @@ export default function SettingsScreen() {
               <View style={styles.driveActionGroup}>
                 <Text style={[styles.actionTitle, { color: theme.text }]}>{text.driveJoinTitle}</Text>
                 <Text style={[styles.description, { color: theme.textSecondary }]}>
-                  {text.driveJoinDescription}
+                  {Platform.OS === 'android'
+                    ? text.drivePickFileDescription
+                    : text.driveJoinDescription}
                 </Text>
-                <TextInput
-                  accessibilityLabel={text.driveFilePlaceholder}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  onChangeText={setSharedFileInput}
-                  placeholder={text.driveFilePlaceholder}
-                  placeholderTextColor={theme.textMuted}
-                  style={[
-                    styles.driveInput,
-                    { backgroundColor: theme.background, borderColor: theme.border, color: theme.text },
-                  ]}
-                  value={sharedFileInput}
-                />
-                <DriveButton
-                  label={text.driveJoinButton}
-                  loading={driveAction === 'join'}
-                  disabled={!driveConfigured || !sharedFileInput.trim() || driveAction !== null}
-                  onPress={() => void joinSharedFile()}
-                />
+                {Platform.OS === 'android' ? (
+                  <DriveButton
+                    label={text.drivePickFileButton}
+                    loading={driveAction === 'join'}
+                    disabled={!driveConfigured || driveAction !== null}
+                    onPress={() => void joinSharedFile()}
+                  />
+                ) : (
+                  <>
+                    <TextInput
+                      accessibilityLabel={text.driveFilePlaceholder}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      onChangeText={setSharedFileInput}
+                      placeholder={text.driveFilePlaceholder}
+                      placeholderTextColor={theme.textMuted}
+                      style={[
+                        styles.driveInput,
+                        { backgroundColor: theme.background, borderColor: theme.border, color: theme.text },
+                      ]}
+                      value={sharedFileInput}
+                    />
+                    <DriveButton
+                      label={text.driveJoinButton}
+                      loading={driveAction === 'join'}
+                      disabled={!driveConfigured || !sharedFileInput.trim() || driveAction !== null}
+                      onPress={() => void joinSharedFile()}
+                    />
+                  </>
+                )}
               </View>
             </>
           ) : (

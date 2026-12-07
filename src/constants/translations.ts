@@ -46,6 +46,8 @@ export interface Translation {
   driveCreateButton: string;
   driveJoinTitle: string;
   driveJoinDescription: string;
+  drivePickFileDescription: string;
+  drivePickFileButton: string;
   driveFilePlaceholder: string;
   driveJoinButton: string;
   drivePartnerEmailPlaceholder: string;
@@ -103,7 +105,8 @@ export const translations: Record<Language, Translation> = {
     driveDescription:
       'Stavke se trenutno čuvaju na ovom telefonu. Za deljenje liste potreban je Google OAuth i pristup zajedničkom Drive fajlu.',
     driveSetupTitle: 'Šta je potrebno za sinhronizaciju',
-    driveSetupStepOne: 'Napraviti Google Cloud projekat i uključiti Drive API.',
+    driveSetupStepOne:
+      'Napraviti Google Cloud projekat i uključiti Drive API i Google Picker API za Android.',
     driveSetupStepTwo: 'Podesiti OAuth klijente za Android, iOS i veb aplikaciju.',
     driveSetupStepThree:
       'Dodati javne ID-jeve u EAS i .env.local, pa napraviti razvojnu verziju u oblaku.',
@@ -117,7 +120,10 @@ export const translations: Record<Language, Translation> = {
     driveCreateButton: 'Poveži Google Drive',
     driveJoinTitle: 'Pridruži se postojećoj listi',
     driveJoinDescription:
-      'Unesi Drive link koji ti je partner podelio. Potrebna je dozvola za izmenu.',
+      'Unesi Drive link koji ti je partner podelio. Na iOS-u će ovo raditi samo ako Partnerko već ima pristup fajlu.',
+    drivePickFileDescription:
+      'Izaberi Google nalog koji ima pristup listi, pa odaberi Partnerko fajl. Možeš izabrati drugi nalog od trenutno prijavljenog.',
+    drivePickFileButton: 'Izaberi iz Google Drive-a',
     driveFilePlaceholder: 'Nalepi Google Drive link ili ID fajla',
     driveJoinButton: 'Poveži listu',
     drivePartnerEmailPlaceholder: 'Google imejl partnera',
@@ -174,7 +180,8 @@ export const translations: Record<Language, Translation> = {
     driveDescription:
       'Items are currently saved on this phone. Sharing the list requires Google OAuth and access to a shared Drive file.',
     driveSetupTitle: 'What is needed for sync',
-    driveSetupStepOne: 'Create a Google Cloud project and enable the Drive API.',
+    driveSetupStepOne:
+      'Create a Google Cloud project and enable the Drive API and Google Picker API for Android.',
     driveSetupStepTwo: 'Configure OAuth clients for Android, iOS, and web.',
     driveSetupStepThree:
       'Add public client IDs to EAS and .env.local, then build the development app in the cloud.',
@@ -188,7 +195,10 @@ export const translations: Record<Language, Translation> = {
     driveCreateButton: 'Connect Google Drive',
     driveJoinTitle: 'Join an existing list',
     driveJoinDescription:
-      'Enter the Drive link your partner shared with you. Edit access is required.',
+      'Enter the Drive link your partner shared. On iOS, this only works if Partnerko already has access to the file.',
+    drivePickFileDescription:
+      'Choose the Google account that has access to the list, then select the Partnerko file. You can choose a different account from the one already signed in.',
+    drivePickFileButton: 'Choose from Google Drive',
     driveFilePlaceholder: 'Paste a Google Drive link or file ID',
     driveJoinButton: 'Connect list',
     drivePartnerEmailPlaceholder: 'Partner’s Google email',

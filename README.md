@@ -80,7 +80,7 @@ The `preview` profile creates an installable APK without developer tools. The `p
 
 Google Sign-In uses Nitro Modules and Google's native Credential Manager/Sign-In SDKs, so it **cannot run in Expo Go**. Local shopping-list features still work in Expo Go, but Drive requires a development build.
 
-1. In Google Cloud Console, create a project, enable the Google Drive API, and configure the OAuth consent screen. Add both Google accounts as test users while the app is in testing.
+1. In Google Cloud Console, enable the Google Drive API and Google Picker API, and configure the OAuth consent screen. Keep the requested file scope to `drive.file`. Add both Google accounts as test users while the app is in testing.
 2. Create a Web OAuth client ID for the native sign-in library. Add `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` to the EAS **development** environment and local `.env.local` as a plaintext variable. For iOS, also create an iOS OAuth client for bundle ID `com.partnerko.app` and add `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID` to both environments.
 3. Build the Android development APK with EAS. Use the SHA-1 fingerprint of the EAS signing certificate—not the local debug certificate—to create the Android OAuth client for package `com.partnerko.app`. You can inspect the downloaded APK certificate with Android SDK Build Tools:
 
@@ -89,9 +89,9 @@ Google Sign-In uses Nitro Modules and Google's native Credential Manager/Sign-In
    ```
 
    If you later distribute through Google Play, also register the Play App Signing certificate's SHA-1.
-4. Rebuild the development APK after configuring the Android OAuth client. In Settings, create a shared Drive file and invite your partner by Google email. On the other phone, sign in with the invited account and paste the Drive link from the invitation into **Join an existing list**.
+4. Rebuild the development APK after configuring the Android OAuth client. In Settings, create a shared Drive file and invite your partner by Google email. On Android, the invited partner can choose the invited Google account and select the shared file using **Choose from Google Drive**. The native Android Picker flow does not need a hosted page, web origin, Picker API key, or website redirect URI.
 
-The OAuth IDs and signing certificate must match the installed app. Google Drive file access is limited to the Partnerko file, but the list itself remains device-local until the sync item is implemented.
+The OAuth IDs and signing certificate must match the installed app. Google Drive file access is limited to files the user selects for Partnerko. The Android Picker join is implemented in source and requires a new EAS development build plus device verification. The equivalent iOS Picker authorization flow has not yet been implemented. On iOS, pasting a Drive link works only if Partnerko already has access to that file.
 
 ## Project checks
 

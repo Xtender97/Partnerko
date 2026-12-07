@@ -17,13 +17,10 @@ const SHARED_LIST_NAME = 'Partnerko shared shopping list';
 const MULTIPART_BOUNDARY = 'partnerko_shared_list_boundary';
 const MAX_SYNC_ATTEMPTS = 5;
 
-type GoogleSigninApi =
-  (typeof import('react-native-nitro-google-signin'))['GoogleOneTapSignIn'];
-
 interface DriveAccess {
-  googleSignin: GoogleSigninApi;
   accessToken: string;
   accountEmail: string;
+  refreshAccessToken: (staleAccessToken: string) => Promise<string>;
 }
 
 interface DriveFile {
@@ -114,13 +111,63 @@ async function getDriveAccess(): Promise<DriveAccess> {
   }
 
   return {
-    googleSignin,
     accessToken,
     accountEmail,
+    refreshAccessToken: async (staleAccessToken) => {
+      await googleSignin.clearCachedAccessToken(staleAccessToken);
+      const tokens = await googleSignin.getTokens();
+      return tokens.accessToken;
+    },
   };
 }
 
+async function getAndroidDrivePicker() {
+  if (Platform.OS !== 'android') {
+    throw new Error('Google Drive file selection is currently available on Android only.');
+  }
+
+  const { default: googleDrivePicker } = await import(
+    '../../modules/google-drive-picker/src'
+  );
+  return googleDrivePicker;
+}
+
+function createAndroidDriveAccess(accountEmail: string, accessToken: string): DriveAccess {
+  return {
+    accountEmail,
+    accessToken,
+    refreshAccessToken: async (staleAccessToken) => {
+      const googleDrivePicker = await getAndroidDrivePicker();
+      await googleDrivePicker.clearAccessToken(staleAccessToken);
+      return googleDrivePicker.getAccessToken(accountEmail);
+    },
+  };
+}
+
+async function getSelectedGoogleAccountEmail(): Promise<string> {
+  const googleSignin = await getGoogleSignin();
+  await googleSignin.checkPlayServices();
+
+  const response = await googleSignin.presentExplicitSignIn();
+  if (response.type !== 'success' || !response.data) {
+    throw new Error('Google account selection was cancelled.');
+  }
+
+  const accountEmail = response.data.user.email;
+  if (!accountEmail) {
+    throw new Error('Google did not provide an account email.');
+  }
+
+  return accountEmail;
+}
+
 async function getDriveAccessForSync(connection: DriveConnection): Promise<DriveAccess> {
+  if (Platform.OS === 'android') {
+    const googleDrivePicker = await getAndroidDrivePicker();
+    const accessToken = await googleDrivePicker.getAccessToken(connection.accountEmail);
+    return createAndroidDriveAccess(connection.accountEmail, accessToken);
+  }
+
   const googleSignin = await getGoogleSignin();
   const user = googleSignin.getCurrentUser();
   if (!user?.user.email) {
@@ -137,9 +184,13 @@ async function getDriveAccessForSync(connection: DriveConnection): Promise<Drive
 
   const tokens = await googleSignin.getTokens();
   return {
-    googleSignin,
     accessToken: tokens.accessToken,
     accountEmail: user.user.email,
+    refreshAccessToken: async (staleAccessToken) => {
+      await googleSignin.clearCachedAccessToken(staleAccessToken);
+      const refreshedTokens = await googleSignin.getTokens();
+      return refreshedTokens.accessToken;
+    },
   };
 }
 
@@ -226,7 +277,8 @@ async function driveRequest(
   url: string,
   options: { method?: string; contentType?: string; body?: string } = {},
 ) {
-  const send = (accessToken: string) =>
+  let accessToken = access.accessToken;
+  const send = () =>
     fetch(url, {
       method: options.method ?? 'GET',
       headers: {
@@ -236,11 +288,10 @@ async function driveRequest(
       ...(options.body ? { body: options.body } : {}),
     });
 
-  let response = await send(access.accessToken);
+  let response = await send();
   if (response.status === 401) {
-    await access.googleSignin.clearCachedAccessToken(access.accessToken);
-    const refreshedTokens = await access.googleSignin.getTokens();
-    response = await send(refreshedTokens.accessToken);
+    accessToken = await access.refreshAccessToken(accessToken);
+    response = await send();
   }
 
   if (!response.ok) {
@@ -347,6 +398,19 @@ export async function joinSharedShoppingList(input: string): Promise<DriveConnec
   const fileId = getFileId(input);
   const file = await getSharedListFile(access, fileId);
   return toConnection(file, access.accountEmail);
+}
+
+export async function joinSharedShoppingListFromDrivePicker(): Promise<DriveConnection> {
+  if (Platform.OS !== 'android') {
+    throw new Error('Google Drive file selection is currently available on Android only.');
+  }
+
+  const accountEmail = await getSelectedGoogleAccountEmail();
+  const googleDrivePicker = await getAndroidDrivePicker();
+  const selectedFile = await googleDrivePicker.pickSharedFile(accountEmail);
+  const pickerAccess = createAndroidDriveAccess(accountEmail, selectedFile.accessToken);
+  const file = await getSharedListFile(pickerAccess, selectedFile.fileId);
+  return toConnection(file, accountEmail);
 }
 
 function isValidTimestamp(value: unknown): value is string {
