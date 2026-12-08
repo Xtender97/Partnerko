@@ -12,9 +12,9 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#F5F2E9",
-        "foregroundImage": "./assets/images/partnerko-mark.png",
-        "monochromeImage": "./assets/images/partnerko-mark.png"
+        "backgroundColor": "#1A344F",
+        "backgroundImage": "./assets/images/partnerko-adaptive-bg.png",
+        "foregroundImage": "./assets/images/partnerko-adaptive-fg.png"
       },
       "predictiveBackGestureEnabled": false
     },
@@ -27,9 +27,9 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#F5F2E9",
-          "image": "./assets/images/partnerko-mark.png",
-          "imageWidth": 112
+          "backgroundColor": "#1A344F",
+          "image": "./assets/images/partnerko-adaptive-fg.png",
+          "imageWidth": 220
         }
       ],
       "expo-sqlite",
