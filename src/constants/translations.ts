@@ -64,6 +64,19 @@ export interface Translation {
   localTitle: string;
   localDescription: string;
   preferenceError: string;
+  updatesTitle: string;
+  updatesSubtitle: string;
+  updatesVersionLabel: string;
+  updatesChannelLabel: string;
+  updatesSourceLabel: string;
+  updatesSourceEmbedded: string;
+  updatesSourceOta: string;
+  updatesCheckButton: string;
+  updatesRestartButton: string;
+  updatesUpToDate: string;
+  updatesReadyMessage: string;
+  updatesCheckError: string;
+  updatesDisabledNote: string;
 }
 
 export const translations: Record<Language, Translation> = {
@@ -141,6 +154,20 @@ export const translations: Record<Language, Translation> = {
     localTitle: 'Radi i bez interneta',
     localDescription: 'Lista ostaje dostupna na ovom uređaju i bez interneta.',
     preferenceError: 'Podešavanje nije sačuvano. Pokušajte ponovo.',
+    updatesTitle: 'Ažuriranja aplikacije',
+    updatesSubtitle: 'Brza ažuriranja aplikacije bez ponovnog instaliranja.',
+    updatesVersionLabel: 'Verzija',
+    updatesChannelLabel: 'Kanal',
+    updatesSourceLabel: 'Izvor',
+    updatesSourceEmbedded: 'Ugrađena verzija',
+    updatesSourceOta: 'OTA ažuriranje',
+    updatesCheckButton: 'Proveri ažuriranja',
+    updatesRestartButton: 'Ponovo pokreni za primenu',
+    updatesUpToDate: 'Aplikacija je ažurna.',
+    updatesReadyMessage: 'Novo ažuriranje je preuzeto i spremno za primenu.',
+    updatesCheckError: 'Provera ažuriranja nije uspela.',
+    updatesDisabledNote:
+      'OTA ažuriranja su aktivna u preview i produkcionim verzijama aplikacije (isključena u lokalnom razvoju i Expo Go).',
   },
   en: {
     navShopping: 'List',
@@ -216,5 +243,19 @@ export const translations: Record<Language, Translation> = {
     localTitle: 'Works offline',
     localDescription: 'The list remains available on this device when you are offline.',
     preferenceError: 'Could not save this setting. Please try again.',
+    updatesTitle: 'App updates',
+    updatesSubtitle: 'Quick over-the-air updates without reinstalling the app.',
+    updatesVersionLabel: 'Version',
+    updatesChannelLabel: 'Channel',
+    updatesSourceLabel: 'Source',
+    updatesSourceEmbedded: 'Built-in release',
+    updatesSourceOta: 'OTA update',
+    updatesCheckButton: 'Check for updates',
+    updatesRestartButton: 'Restart to apply',
+    updatesUpToDate: 'The app is up to date.',
+    updatesReadyMessage: 'A new update is downloaded and ready to apply.',
+    updatesCheckError: 'Could not check for updates.',
+    updatesDisabledNote:
+      'Over-the-air updates are active in preview and production builds (disabled in local development and Expo Go).',
   },
 } as const;

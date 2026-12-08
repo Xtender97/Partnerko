@@ -76,6 +76,25 @@ npm run start:dev-client
 
 The `preview` profile creates an installable APK without developer tools. The `production` profile creates an Android App Bundle for Google Play.
 
+## Over-the-air updates (EAS Update)
+
+`expo-updates` is configured with `runtimeVersion.policy: "appVersion"` and build-profile channels (`development`, `preview`, `production`) so JavaScript, UI, translation, and asset changes can be shipped without a new cloud build.
+
+1. Make sure `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` (and `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID` on iOS) is set in the EAS `preview` (and `production`) environment if you use Drive sync in that build.
+2. Create and install one `preview` native build that includes `expo-updates`:
+
+```bash
+npm run android:preview
+```
+
+3. Publish JavaScript/UI updates to the `preview` channel (or `update:production` for `production`):
+
+```bash
+npm run update:preview -- --message "Describe your change"
+```
+
+4. A new native `eas build` (plus bumping `version` in `app.json`) is still required whenever you add or upgrade native dependencies, change native config/plugins in `app.json` or `app.config.js`, or edit native code under `modules/`.
+
 ## Google Drive development setup
 
 Google Sign-In uses Nitro Modules and Google's native Credential Manager/Sign-In SDKs, so it **cannot run in Expo Go**. Local shopping-list features still work in Expo Go, but Drive requires a development build.

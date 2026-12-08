@@ -3,6 +3,14 @@
     "name": "Partnerko",
     "slug": "partnerko",
     "version": "1.0.0",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/050a36a5-4256-4c34-adc8-55915ccffa8d",
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
+    },
     "orientation": "portrait",
     "icon": "./assets/images/partnerko-icon.png",
     "scheme": "partnerko",
