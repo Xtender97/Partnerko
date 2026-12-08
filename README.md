@@ -6,7 +6,7 @@ Partnerko is a bilingual (Serbian and English) household app for sharing everyda
 
 - Add, remove, and mark shopping items as bought.
 - Shopping items and language preference are stored locally with Expo SQLite and remain available after restarting the app.
-- Google OAuth and Drive access use `react-native-nitro-google-signin`; shared-file creation, invitations, joining, and list sync are implemented.
+- Google OAuth and Drive access use `react-native-nitro-google-signin`; shared-file creation, invitations, native Android Google Picker joining, and two-phone list sync are implemented and verified.
 - Shopping items remain available locally and sync with the shared Drive file when the list opens, after changes, or when **Sync now** is tapped. Sync errors leave local edits intact.
 - Concurrent item changes merge by their update timestamps; deletions remain as tombstones, and sync verifies writes and retries when it sees another change. Drive is not a transactional real-time sync service, so verify simultaneous edits and two-phone convergence before relying on it.
 
@@ -110,7 +110,7 @@ Google Sign-In uses Nitro Modules and Google's native Credential Manager/Sign-In
    If you later distribute through Google Play, also register the Play App Signing certificate's SHA-1.
 4. Rebuild the development APK after configuring the Android OAuth client. In Settings, create a shared Drive file and invite your partner by Google email. On Android, the invited partner can choose the invited Google account and select the shared file using **Choose from Google Drive**. The native Android Picker flow does not need a hosted page, web origin, Picker API key, or website redirect URI.
 
-The OAuth IDs and signing certificate must match the installed app. Google Drive file access is limited to files the user selects for Partnerko. The Android Picker join is implemented in source and requires a new EAS development build plus device verification. The equivalent iOS Picker authorization flow has not yet been implemented. On iOS, pasting a Drive link works only if Partnerko already has access to that file.
+The OAuth IDs and signing certificate must match the installed app. Google Drive file access is limited to files the user selects for Partnerko. The Android Picker join and two-phone sync are verified. The equivalent iOS Picker authorization flow is deferred to a later cleanup and improvements phase; on iOS, pasting a Drive link works only if Partnerko already has access to that file.
 
 ## Project checks
 

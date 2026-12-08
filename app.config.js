@@ -26,6 +26,7 @@ module.exports = {
   android: {
     ...expoConfig.android,
     package: 'com.partnerko.app',
+    googleServicesFile: process.env.GOOGLE_SERVICES_JSON || './google-services.json',
   },
   plugins: [
     ...expoConfig.plugins.filter(

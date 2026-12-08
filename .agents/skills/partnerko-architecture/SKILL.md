@@ -20,6 +20,7 @@ description: >-
 - **Navigation (`src/app/_layout.tsx`):** Wraps `ThemeProvider`, `SQLiteProvider` (`partnerko.db`), `AppPreferencesProvider` (`src/providers/app-preferences-provider.tsx`), and `NativeTabs` (`src/components/app-tabs.tsx`) with 2 tabs: **List** (`src/app/index.tsx`) and **Settings** (`src/app/settings.tsx`).
 - **Theme (`src/constants/theme.ts`):** Warm sage/cream palette (`#F5F2E9` light / `#18211B` dark, primary `#42674F` / `#A8C6A8`, accent `#B86E52` / `#E5A084`) with custom Partnerko icon/splash assets.
 - **Translations (`src/constants/translations.ts`):** Holds all `sr` (default) and `en` UI strings; language preference persists in SQLite (`app_settings.language`).
+- **OTA Updates (`src/components/app-updates-card.tsx`):** `expo-updates` controls in Settings for checking and applying over-the-air updates in `preview` and `production` builds.
 - **Cleanup note:** Unused starter template files (`src/app/explore.tsx`, `web-badge.tsx`, `animated-icon*.tsx`) still exist in the repo.
 
 ### Local Database (`src/storage/database.ts`)
@@ -32,13 +33,15 @@ description: >-
 
 ## Future Roadmap (see `PLAN.md`)
 
-- **Phase 1 & 1.2 — Remaining Verification:**
-  - Build Android dev APK via EAS (`npm run android`) and verify two-phone flow: Owner creates & shares → Partner selects Account B (while Account A is signed in) via native Picker → bidirectional sync, concurrent edits, cancellation, wrong-file selection, missing editor access, and OAuth error handling.
-  - Research and implement supported **iOS Picker authorization** without widening beyond `drive.file`.
-  - Update Settings instructions and `README.md` once verified.
+- **Phase 1 & 1.2 — Verified Core & Remaining Items:**
+  - Phase 1 MVP and Android Phase 1.2 (Owner create & share → Partner selects Account B via native Picker → bidirectional two-phone sync, error handling, and `expo-updates` OTA updates) are verified.
+  - **New Phase 1 items:** Sort bought items newest-first in localized date sections and hide items bought >7 days ago in the UI (keeping records in SQLite/Drive); send instant partner activity push notifications via Expo Push + FCM (`expo-notifications` + `google-services.json`, exchanging `ExponentPushToken`s through the shared Drive JSON file, no custom backend) when an item is added or marked bought.
 - **Phase 2 — Shared Tasks & Reminders:**
   - Shared task CRUD (create, edit, complete, delete) with due dates and reminder times synced via the shared Drive file.
   - Local notifications (`expo-notifications` SDK 58) scheduled/updated/cancelled per phone on sync, with clear UX explaining permissions and sync-before-notify behavior.
 - **Phase 3 — Spending, Budgets & Receipt QR:**
   - Expense records (description, amount, date, category) synced across both phones; monthly household + optional per-category budgets with localized **RSD** formatting.
   - **Verification gate:** Test real Serbian fiscal receipt QR codes against TaxCore/PU verification (`suf.purs.gov.rs`) to confirm whether item-level rows are exposed. If yes: QR scan + review step before import. If no: stop and ask the user before relaxing the no-OCR / no-manual-fallback rule.
+- **Cleanup & Improvements:**
+  - Research and implement supported **iOS Picker authorization** without widening beyond `drive.file`.
+  - Remove unused starter template files (`src/app/explore.tsx`, `src/components/web-badge.tsx`, `src/components/animated-icon*.tsx`).

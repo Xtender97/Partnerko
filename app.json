@@ -2,7 +2,7 @@
   "expo": {
     "name": "Partnerko",
     "slug": "partnerko",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "runtimeVersion": {
       "policy": "appVersion"
     },
@@ -24,7 +24,10 @@
         "backgroundImage": "./assets/images/partnerko-adaptive-bg.png",
         "foregroundImage": "./assets/images/partnerko-adaptive-fg.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.SCHEDULE_EXACT_ALARM"
+      ]
     },
     "web": {
       "output": "server",
@@ -41,7 +44,15 @@
         }
       ],
       "expo-sqlite",
-      "expo-dev-client"
+      "expo-dev-client",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/partnerko-notification-icon.png",
+          "color": "#42674F",
+          "defaultChannel": "default"
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

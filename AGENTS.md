@@ -24,7 +24,7 @@ npx expo-doctor             # diagnose dependency and config issues
 npx expo install --fix      # fix incompatible package versions
 ```
 
-Run `npx expo lint` and `npx tsc --noEmit` before declaring any task done.
+Run `npx expo lint` and `npx tsc --noEmit` before declaring any task done. Always update `PLAN.md` checkboxes immediately whenever a planned item is implemented and verified.
 
 ## Navigation, Routing & Native Modules
 

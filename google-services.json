@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "375918766576",
+    "project_id": "partnerko",
+    "storage_bucket": "partnerko.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:375918766576:android:9c118eeb6e0a11975e5535",
+        "android_client_info": {
+          "package_name": "com.partnerko.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "375918766576-naid9llqkb7l2msp492r6bn5l1ajt34r.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDgx-ByTH47xC6umei8r0uV518xTt99wks"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "375918766576-naid9llqkb7l2msp492r6bn5l1ajt34r.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

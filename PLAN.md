@@ -1,11 +1,11 @@
 # Partnerko — three-phase build plan
 
-**Progress:** Phase 1 is in progress. The offline shopping list and Drive sync are implemented. Android Phase 1.2 code now includes account selection and native Google Picker joining; cloud-build and two-phone verification remain. The iOS Picker authorization flow is not implemented. Checkboxes are marked only after the work is implemented and verified.
+**Progress:** Phase 1 MVP and Android Phase 1.2 (native Google Picker join, account switching, and two-phone sync) are implemented and verified on two devices, and `expo-updates` OTA updates are configured. Phase 1 has two follow-up items queued (date-sectioned bought items with a 7-day UI window, and instant partner activity push notifications via Expo Push + FCM exchanging push tokens through the shared Drive file). iOS Picker authorization has been deferred to **Cleanup and improvements**. Checkboxes are marked only after the work is implemented and verified.
 
 ## Agreed product decisions
 
 - **Shared data:** Use a shared Google Drive file rather than a paid or self-hosted app backend. Keep a local copy on each phone for responsive, offline use. Sync when the app is opened or refreshed, with conflict-aware writes and visible sync state; Drive sync is not real-time.
-- **Reminders:** Use local notifications on each phone after it has synced the task. A phone cannot notify about a task it has not received yet. Remote push would require a hosted service/backend.
+- **Reminders and notifications:** For Phase 1 partner shopping activity, use **Expo Push + FCM** (free, no custom backend server) by storing each device's `ExponentPushToken` in the shared Google Drive JSON file so one phone notifies the partner's phone directly after syncing an add or bought change. For Phase 2 task reminders, each phone schedules, updates, and cancels local notifications after syncing the task (a phone cannot remind about a task it has not synced yet).
 - **Language and currency:** Support Serbian and English, with RSD as the default and localized dates and amounts.
 - **Receipt imports:** Do not build an OCR or manual-entry fallback for receipt scanning. Gate itemized import on proving Serbian fiscal QR verification exposes receipt line items.
 
@@ -19,7 +19,19 @@
 - [x] Show that Drive sync is not connected and surface local load/save errors clearly.
 - [x] Configure owner Google OAuth and Drive access to create and share the shared file. (Partner authorization through file selection remains in Phase 1.2.)
 - [x] Implement Drive sync, including conflict-aware merging and visible sync/error status.
-- [ ] Verify that changes sync between both phones after the shared Drive setup is configured.
+- [x] Verify that changes sync between both phones after the shared Drive setup is configured.
+- [ ] Sort bought items newest-first, group them into localized date sections, and hide items bought more than 7 days ago in the UI (keeping records safely in SQLite and Drive).
+- [ ] Notify the partner's phone via Expo Push + FCM (free, no custom server) when an item is added or marked as bought: configure Firebase Cloud Messaging (`google-services.json` + EAS FCM credentials), store each device's `ExponentPushToken` in the shared Drive JSON file, send push notifications after syncing changes, and handle notification permissions cleanly.
+
+### Native build preparation (Phase 1 & 2)
+
+- [x] Attach Firebase to the Partnerko Google Cloud project (Spark plan), register Android app `com.partnerko.app`, and download `google-services.json`.
+- [x] Place `google-services.json` in the project root and add `*-firebase-adminsdk-*.json` to `.gitignore`.
+- [x] Install Phase 1 & 2 native Expo modules (`expo-notifications`, `expo-task-manager`, `expo-haptics`) via `npx expo install`.
+- [x] Create the monochrome 96×96 Android notification icon (`assets/images/partnerko-notification-icon.png`).
+- [x] Configure `app.json` and `app.config.js` (`expo-notifications` plugin, `android.googleServicesFile`, `android.permissions` with `SCHEDULE_EXACT_ALARM`, and bump `version` to `1.1.0`).
+- [x] Verify native config and project health (`npx expo-doctor`, `npx expo lint`, `npx tsc --noEmit`).
+- [ ] Upload Firebase service account key to EAS (`eas credentials`) and run one EAS Android build so future Phase 1 & 2 JS changes ship via `eas update`.
 
 ## Phase 1.2 — Native Google Picker join and account switching
 
@@ -28,14 +40,13 @@
 - [x] Enable the Google Picker API in the same Google Cloud project as the existing Drive API and OAuth clients.
 - [x] Confirm Google Auth Platform has the `https://www.googleapis.com/auth/drive.file` scope and the partner account is an OAuth test user while the app is in testing. Do not add the broad `drive` scope.
 - [x] Verify the Android OAuth client matches application ID `com.partnerko.app` and the EAS signing certificate SHA-1; include the Play App Signing SHA-1 if it differs for production.
-- [ ] Extend the Android authorization bridge to trigger `PICKER_OAUTH_TRIGGER`, request only `drive.file`, and read `picked_file_ids` from the authorization result. Verify the bridge in an EAS development build.
-- [ ] Let Join explicitly show Google's account chooser, including accounts not previously authorized for Partnerko. Bind the Picker authorization to the selected account. Do not combine `SELECT_ACCOUNT` with `setAccount`: Google's API documents that `SELECT_ACCOUNT` overrides the pinned account.
-- [ ] Persist the selected account email with the file and ensure Android sync requests tokens for that exact account, independent of whichever Google account is currently active in the sign-in UI.
-- [ ] Replace Android's pasted-link join with a **Choose from Google Drive** action. Validate the selected file as an editable Partnerko shared list before saving its file ID and account.
-- [ ] Handle cancellation, wrong-file selection, missing editor access, and OAuth errors visibly; retain local list data and existing sync behavior.
-- [ ] Confirm the supported iOS authorization/Picker path before claiming picker-based joining works on iOS; do not silently substitute a broader Drive scope.
-- [ ] Build through EAS and verify the owner can invite the partner, the partner can select account B while account A is currently signed into Partnerko, join the shared file as account B, and sync changes in both directions on two devices.
-- [ ] Update the Settings instructions and README with the production flow and Google Cloud setup.
+- [x] Extend the Android authorization bridge to trigger `PICKER_OAUTH_TRIGGER`, request only `drive.file`, and read `picked_file_ids` from the authorization result. Verify the bridge in an EAS development build.
+- [x] Let Join explicitly show Google's account chooser, including accounts not previously authorized for Partnerko. Bind the Picker authorization to the selected account. Do not combine `SELECT_ACCOUNT` with `setAccount`: Google's API documents that `SELECT_ACCOUNT` overrides the pinned account.
+- [x] Persist the selected account email with the file and ensure Android sync requests tokens for that exact account, independent of whichever Google account is currently active in the sign-in UI.
+- [x] Replace Android's pasted-link join with a **Choose from Google Drive** action. Validate the selected file as an editable Partnerko shared list before saving its file ID and account.
+- [x] Handle cancellation, wrong-file selection, missing editor access, and OAuth errors visibly; retain local list data and existing sync behavior.
+- [x] Build through EAS and verify the owner can invite the partner, the partner can select account B while account A is currently signed into Partnerko, join the shared file as account B, and sync changes in both directions on two devices.
+- [x] Update the Settings instructions and README with the production flow and Google Cloud setup.
 
 ### Google Cloud Console setup
 
@@ -47,7 +58,7 @@
 6. Save any changes. The Picker flow uses the native Android authorization request and the existing per-file scope. It does **not** need a web OAuth origin, a Picker API key, a hosted Picker page, or a redirect URI for a website.
 7. Once the app update is installed, the partner chooses the desired account in the Google sign-in chooser, selects the shared file, and grants the requested consent. No change to the owner's Drive sharing link is required.
 
-**Platform note:** Google's current native Picker integration guide documents an explicit Android implementation using `PICKER_OAUTH_TRIGGER`. Android account choice happens first via Credential Manager; the Picker authorization is then pinned to that account so later sync cannot silently use a different account. The iOS Picker authorization flow still needs separate research and implementation; on iOS, pasting a link only works when the app already has access to the file.
+**Platform note:** Google's current native Picker integration guide documents an explicit Android implementation using `PICKER_OAUTH_TRIGGER`. Android account choice happens first via Credential Manager; the Picker authorization is then pinned to that account so later sync cannot silently use a different account. The iOS Picker authorization flow is deferred to the **Cleanup and improvements** phase; on iOS, pasting a link only works when the app already has access to the file.
 
 ## Phase 2 — Shared tasks and reminders
 
@@ -64,6 +75,11 @@
 - [ ] Only if itemized data is confirmed accessible, add QR scanning and a review step before importing receipt items into spending.
 - [ ] If the QR flow does not expose itemized data, stop and ask before changing the agreed no-OCR/no-manual-fallback requirement.
 - [ ] Verify expense, budget, and (if feasible) receipt data sync across both phones.
+
+## Cleanup and improvements
+
+- [ ] Research and implement the supported iOS Google Picker authorization path without widening beyond the `drive.file` scope.
+- [ ] Remove unused Expo starter template files (`src/app/explore.tsx`, `src/components/web-badge.tsx`, `src/components/animated-icon*.tsx`).
 
 ## Implementation notes
 
