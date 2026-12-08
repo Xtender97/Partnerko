@@ -20,8 +20,8 @@
 - [x] Configure owner Google OAuth and Drive access to create and share the shared file. (Partner authorization through file selection remains in Phase 1.2.)
 - [x] Implement Drive sync, including conflict-aware merging and visible sync/error status.
 - [x] Verify that changes sync between both phones after the shared Drive setup is configured.
-- [ ] Sort bought items newest-first, group them into localized date sections, and hide items bought more than 7 days ago in the UI (keeping records safely in SQLite and Drive).
-- [ ] Notify the partner's phone via Expo Push + FCM (free, no custom server) when an item is added or marked as bought: configure Firebase Cloud Messaging (`google-services.json` + EAS FCM credentials), store each device's `ExponentPushToken` in the shared Drive JSON file, send push notifications after syncing changes, and handle notification permissions cleanly.
+- [x] Sort bought items newest-first, group them into localized date sections, and hide items bought more than 7 days ago in the UI (keeping records safely in SQLite and Drive).
+- [ ] Notify the partner's phone via Expo Push + FCM (free, no custom server) when an item is added or marked as bought: configure Firebase Cloud Messaging (`google-services.json` + EAS FCM credentials), store each device's `ExponentPushToken` in the shared Drive JSON file, send push notifications after syncing changes, and handle notification permissions cleanly. (Implemented in code; pending EAS Android build and two-phone verification.)
 
 ### Native build preparation (Phase 1 & 2)
 

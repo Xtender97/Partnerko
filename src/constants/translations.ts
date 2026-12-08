@@ -77,6 +77,17 @@ export interface Translation {
   updatesReadyMessage: string;
   updatesCheckError: string;
   updatesDisabledNote: string;
+  boughtToday: string;
+  boughtYesterday: string;
+  notificationsTitle: string;
+  notificationsSubtitle: string;
+  notificationsEnabled: string;
+  notificationsDisabled: string;
+  notificationsDenied: string;
+  notificationsUnsupported: string;
+  notificationsEnableButton: string;
+  notificationsOpenSettingsButton: string;
+  notificationsError: string;
 }
 
 export const translations: Record<Language, Translation> = {
@@ -168,6 +179,18 @@ export const translations: Record<Language, Translation> = {
     updatesCheckError: 'Provera ažuriranja nije uspela.',
     updatesDisabledNote:
       'OTA ažuriranja su aktivna u preview i produkcionim verzijama aplikacije (isključena u lokalnom razvoju i Expo Go).',
+    boughtToday: 'Danas',
+    boughtYesterday: 'Juče',
+    notificationsTitle: 'Obaveštenja',
+    notificationsSubtitle: 'Primi obaveštenje kada partner doda ili kupi stavku.',
+    notificationsEnabled: 'Obaveštenja su uključena na ovom telefonu.',
+    notificationsDisabled: 'Obaveštenja još nisu uključena.',
+    notificationsDenied: 'Obaveštenja su blokirana u podešavanjima telefona.',
+    notificationsUnsupported:
+      'Push obaveštenja rade na fizičkom telefonu u instaliranoj verziji aplikacije.',
+    notificationsEnableButton: 'Uključi obaveštenja',
+    notificationsOpenSettingsButton: 'Otvori podešavanja telefona',
+    notificationsError: 'Podešavanje obaveštenja nije uspelo.',
   },
   en: {
     navShopping: 'List',
@@ -257,5 +280,16 @@ export const translations: Record<Language, Translation> = {
     updatesCheckError: 'Could not check for updates.',
     updatesDisabledNote:
       'Over-the-air updates are active in preview and production builds (disabled in local development and Expo Go).',
+    boughtToday: 'Today',
+    boughtYesterday: 'Yesterday',
+    notificationsTitle: 'Notifications',
+    notificationsSubtitle: 'Get notified when your partner adds or buys an item.',
+    notificationsEnabled: 'Notifications are enabled on this phone.',
+    notificationsDisabled: 'Notifications are not enabled yet.',
+    notificationsDenied: 'Notifications are blocked in your phone settings.',
+    notificationsUnsupported: 'Push notifications require a physical device build.',
+    notificationsEnableButton: 'Enable notifications',
+    notificationsOpenSettingsButton: 'Open phone settings',
+    notificationsError: 'Could not configure notifications.',
   },
 } as const;

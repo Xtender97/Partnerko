@@ -252,3 +252,15 @@ export async function saveDriveConnection(db: SQLiteDatabase, connection: DriveC
 export async function deleteDriveConnection(db: SQLiteDatabase) {
   await db.runAsync('DELETE FROM app_settings WHERE key = ?', 'drive_connection');
 }
+
+export async function getOrCreateDeviceId(db: SQLiteDatabase): Promise<string> {
+  const existing = await getSetting(db, 'device_id');
+  const trimmed = existing?.value.trim();
+  if (trimmed) {
+    return trimmed;
+  }
+
+  const deviceId = Crypto.randomUUID();
+  await setSetting(db, 'device_id', deviceId);
+  return deviceId;
+}

@@ -4,7 +4,10 @@ import { useColorScheme } from 'react-native';
 
 import AppTabs from '@/components/app-tabs';
 import { AppPreferencesProvider } from '@/providers/app-preferences-provider';
+import { configureNotificationHandler } from '@/services/notifications';
 import { initializeDatabase } from '@/storage/database';
+
+configureNotificationHandler();
 
 export default function TabLayout() {
   const colorScheme = useColorScheme();

@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+import type { Language } from '@/constants/translations';
 import {
   applySyncedShoppingItems,
   getDriveConnection,
@@ -413,11 +414,60 @@ export async function joinSharedShoppingListFromDrivePicker(): Promise<DriveConn
   return toConnection(file, accountEmail);
 }
 
+export interface SharedDeviceRegistration {
+  deviceId: string;
+  accountEmail: string;
+  pushToken: string;
+  language: Language;
+  updatedAt: string;
+}
+
+export interface LocalDeviceRegistrationInput {
+  deviceId: string;
+  pushToken: string | null;
+  language: Language;
+}
+
+interface SharedShoppingFile {
+  items: SharedShoppingItem[];
+  devices: SharedDeviceRegistration[];
+}
+
 function isValidTimestamp(value: unknown): value is string {
   return typeof value === 'string' && Number.isFinite(Date.parse(value));
 }
 
-function parseSharedShoppingItems(value: unknown): SharedShoppingItem[] {
+function parseSharedDevices(value: unknown): SharedDeviceRegistration[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  const devices: SharedDeviceRegistration[] = [];
+  for (const entry of value) {
+    if (
+      isRecord(entry) &&
+      typeof entry.deviceId === 'string' &&
+      entry.deviceId.trim().length > 0 &&
+      typeof entry.accountEmail === 'string' &&
+      entry.accountEmail.trim().length > 0 &&
+      typeof entry.pushToken === 'string' &&
+      entry.pushToken.trim().length > 0 &&
+      (entry.language === 'sr' || entry.language === 'en') &&
+      isValidTimestamp(entry.updatedAt)
+    ) {
+      devices.push({
+        deviceId: entry.deviceId,
+        accountEmail: entry.accountEmail,
+        pushToken: entry.pushToken,
+        language: entry.language,
+        updatedAt: entry.updatedAt,
+      });
+    }
+  }
+  return devices;
+}
+
+function parseSharedShoppingFile(value: unknown): SharedShoppingFile {
   if (
     !isRecord(value) ||
     value.app !== 'Partnerko' ||
@@ -428,7 +478,7 @@ function parseSharedShoppingItems(value: unknown): SharedShoppingItem[] {
   }
 
   const ids = new Set<string>();
-  return value.items.map((item): SharedShoppingItem => {
+  const items = value.items.map((item): SharedShoppingItem => {
     if (
       !isRecord(item) ||
       typeof item.id !== 'string' ||
@@ -454,6 +504,48 @@ function parseSharedShoppingItems(value: unknown): SharedShoppingItem[] {
       deletedAt: item.deletedAt ?? null,
     };
   });
+
+  return {
+    items,
+    devices: parseSharedDevices(value.devices),
+  };
+}
+
+function mergeSharedDevices(
+  remoteDevices: SharedDeviceRegistration[],
+  localDevice: LocalDeviceRegistrationInput | undefined,
+  accountEmail: string,
+): SharedDeviceRegistration[] {
+  const devicesById = new Map<string, SharedDeviceRegistration>();
+  for (const device of remoteDevices) {
+    const existing = devicesById.get(device.deviceId);
+    if (!existing || Date.parse(device.updatedAt) > Date.parse(existing.updatedAt)) {
+      devicesById.set(device.deviceId, device);
+    }
+  }
+
+  if (localDevice?.pushToken) {
+    const existing = devicesById.get(localDevice.deviceId);
+    const unchanged =
+      existing &&
+      existing.accountEmail === accountEmail &&
+      existing.pushToken === localDevice.pushToken &&
+      existing.language === localDevice.language;
+
+    if (!unchanged) {
+      devicesById.set(localDevice.deviceId, {
+        deviceId: localDevice.deviceId,
+        accountEmail,
+        pushToken: localDevice.pushToken,
+        language: localDevice.language,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+  }
+
+  return [...devicesById.values()].sort((first, second) =>
+    first.deviceId < second.deviceId ? -1 : first.deviceId > second.deviceId ? 1 : 0,
+  );
 }
 
 function toSharedShoppingItem(item: SyncableShoppingItem): SharedShoppingItem {
@@ -513,25 +605,51 @@ function mergeShoppingItems(
   );
 }
 
-function shoppingListContents(items: SharedShoppingItem[]) {
+function shoppingListContents(
+  items: SharedShoppingItem[],
+  devices: SharedDeviceRegistration[] = [],
+) {
+  const normalizedItems = items.map((item) => ({
+    id: item.id,
+    name: item.name,
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+    boughtAt: item.boughtAt,
+    deletedAt: item.deletedAt,
+  }));
+
+  if (!devices.length) {
+    return JSON.stringify({
+      app: 'Partnerko',
+      schemaVersion: 1,
+      items: normalizedItems,
+    });
+  }
+
+  const normalizedDevices = [...devices]
+    .sort((first, second) =>
+      first.deviceId < second.deviceId ? -1 : first.deviceId > second.deviceId ? 1 : 0,
+    )
+    .map((device) => ({
+      deviceId: device.deviceId,
+      accountEmail: device.accountEmail,
+      pushToken: device.pushToken,
+      language: device.language,
+      updatedAt: device.updatedAt,
+    }));
+
   return JSON.stringify({
     app: 'Partnerko',
     schemaVersion: 1,
-    items: items.map((item) => ({
-      id: item.id,
-      name: item.name,
-      createdAt: item.createdAt,
-      updatedAt: item.updatedAt,
-      boughtAt: item.boughtAt,
-      deletedAt: item.deletedAt,
-    })),
+    items: normalizedItems,
+    devices: normalizedDevices,
   });
 }
 
-async function readSharedShoppingItems(
+async function readSharedShoppingFile(
   access: DriveAccess,
   fileId: string,
-): Promise<SharedShoppingItem[]> {
+): Promise<SharedShoppingFile> {
   await getSharedListFile(access, fileId);
   const response = await driveRequest(
     access,
@@ -545,13 +663,14 @@ async function readSharedShoppingItems(
     throw new Error('The shared Drive file is not valid JSON.');
   }
 
-  return parseSharedShoppingItems(contents);
+  return parseSharedShoppingFile(contents);
 }
 
-async function writeSharedShoppingItems(
+async function writeSharedShoppingFile(
   access: DriveAccess,
   fileId: string,
   items: SharedShoppingItem[],
+  devices: SharedDeviceRegistration[],
 ) {
   await driveRequest(
     access,
@@ -559,12 +678,15 @@ async function writeSharedShoppingItems(
     {
       method: 'PATCH',
       contentType: 'application/json; charset=UTF-8',
-      body: shoppingListContents(items),
+      body: shoppingListContents(items, devices),
     },
   );
 }
 
-export async function syncShoppingList(db: SQLiteDatabase) {
+export async function syncShoppingList(
+  db: SQLiteDatabase,
+  options?: { localDevice?: LocalDeviceRegistrationInput },
+) {
   const connection = await getDriveConnection(db);
   if (!connection) {
     return null;
@@ -574,17 +696,28 @@ export async function syncShoppingList(db: SQLiteDatabase) {
   let snapshot = await getSyncableShoppingItems(db);
 
   for (let attempt = 0; attempt < MAX_SYNC_ATTEMPTS; attempt += 1) {
-    const remoteItems = await readSharedShoppingItems(access, connection.fileId);
+    const remoteFile = await readSharedShoppingFile(access, connection.fileId);
     const mergedItems = mergeShoppingItems(
       snapshot.map(toSharedShoppingItem),
-      remoteItems,
+      remoteFile.items,
     );
-    let confirmedItems = remoteItems;
+    const mergedDevices = mergeSharedDevices(
+      remoteFile.devices,
+      options?.localDevice,
+      connection.accountEmail,
+    );
+    let confirmedFile = remoteFile;
 
-    if (shoppingListContents(mergedItems) !== shoppingListContents(remoteItems)) {
-      await writeSharedShoppingItems(access, connection.fileId, mergedItems);
-      confirmedItems = await readSharedShoppingItems(access, connection.fileId);
-      if (shoppingListContents(mergedItems) !== shoppingListContents(confirmedItems)) {
+    if (
+      shoppingListContents(mergedItems, mergedDevices) !==
+      shoppingListContents(remoteFile.items, remoteFile.devices)
+    ) {
+      await writeSharedShoppingFile(access, connection.fileId, mergedItems, mergedDevices);
+      confirmedFile = await readSharedShoppingFile(access, connection.fileId);
+      if (
+        shoppingListContents(mergedItems, mergedDevices) !==
+        shoppingListContents(confirmedFile.items, confirmedFile.devices)
+      ) {
         snapshot = await getSyncableShoppingItems(db);
         continue;
       }
@@ -593,12 +726,21 @@ export async function syncShoppingList(db: SQLiteDatabase) {
     const hasPendingChanges = await applySyncedShoppingItems(
       db,
       snapshot,
-      confirmedItems,
+      confirmedFile.items,
     );
     if (!hasPendingChanges) {
+      const localDeviceId = options?.localDevice?.deviceId;
+      const localPushToken = options?.localDevice?.pushToken;
+      const partnerDevices = confirmedFile.devices.filter(
+        (device) =>
+          device.deviceId !== localDeviceId &&
+          Boolean(device.pushToken) &&
+          device.pushToken !== localPushToken,
+      );
       return {
-        itemCount: confirmedItems.filter((item) => !item.deletedAt).length,
+        itemCount: confirmedFile.items.filter((item) => !item.deletedAt).length,
         syncedAt: new Date().toISOString(),
+        partnerDevices,
       };
     }
 

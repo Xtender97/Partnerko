@@ -1,3 +1,5 @@
+import * as Haptics from 'expo-haptics';
+import * as Notifications from 'expo-notifications';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -22,19 +24,26 @@ import type { Translation } from '@/constants/translations';
 import {
   addShoppingItem,
   getDriveConnection,
+  getOrCreateDeviceId,
   getShoppingItems,
   removeShoppingItem,
   setShoppingItemBought,
   type ShoppingItem,
 } from '@/storage/database';
 import { syncShoppingList } from '@/services/google-drive';
+import {
+  notifyPartnerDevices,
+  registerForPushNotificationsAsync,
+  type PartnerActivityEvent,
+} from '@/services/notifications';
+import { getVisibleBoughtSections } from '@/utils/shopping-list';
 
 type SyncStatus = 'checking' | 'disconnected' | 'syncing' | 'synced' | 'error';
 
 export default function ShoppingListScreen() {
   const db = useSQLiteContext();
   const theme = useTheme();
-  const { text } = useAppPreferences();
+  const { language, text } = useAppPreferences();
   const [items, setItems] = useState<ShoppingItem[]>([]);
   const [itemName, setItemName] = useState('');
   const [isLoading, setIsLoading] = useState(true);
@@ -44,6 +53,8 @@ export default function ShoppingListScreen() {
   const [syncError, setSyncError] = useState<string | null>(null);
   const syncInProgress = useRef(false);
   const syncRequested = useRef(false);
+  const pendingNotifyEvents = useRef<PartnerActivityEvent[]>([]);
+  const hasAutoRequestedNotifications = useRef(false);
 
   const refreshItems = useCallback(async () => {
     try {
@@ -97,8 +108,24 @@ export default function ShoppingListScreen() {
         setSyncStatus('syncing');
         setSyncError(null);
         try {
-          const result = await syncShoppingList(db);
+          const deviceId = await getOrCreateDeviceId(db);
+          const shouldRequestPermission = !hasAutoRequestedNotifications.current;
+          hasAutoRequestedNotifications.current = true;
+          const pushToken = await registerForPushNotificationsAsync({
+            requestPermission: shouldRequestPermission,
+          })
+            .then((registration) => registration.token)
+            .catch(() => null);
+
+          const result = await syncShoppingList(db, {
+            localDevice: {
+              deviceId,
+              pushToken,
+              language,
+            },
+          });
           if (!result) {
+            pendingNotifyEvents.current.length = 0;
             setSyncStatus('disconnected');
             return;
           }
@@ -106,6 +133,11 @@ export default function ShoppingListScreen() {
           setItems(await getShoppingItems(db));
           setErrorMessage(null);
           setSyncStatus('synced');
+
+          const eventsToSend = pendingNotifyEvents.current.splice(0);
+          if (eventsToSend.length > 0 && result.partnerDevices.length > 0) {
+            void notifyPartnerDevices(result.partnerDevices, eventsToSend);
+          }
         } catch (error) {
           console.error('Failed to sync shopping items.', error);
           setSyncStatus('error');
@@ -115,7 +147,30 @@ export default function ShoppingListScreen() {
     } finally {
       syncInProgress.current = false;
     }
-  }, [db, text.syncFailed]);
+  }, [db, language, text.syncFailed]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') {
+      return;
+    }
+
+    const triggerSyncOnPush = () => {
+      void getDriveConnection(db)
+        .then((connection) => {
+          if (connection) {
+            void syncList();
+          }
+        })
+        .catch(() => {});
+    };
+
+    const receivedSub = Notifications.addNotificationReceivedListener(triggerSyncOnPush);
+    const responseSub = Notifications.addNotificationResponseReceivedListener(triggerSyncOnPush);
+    return () => {
+      receivedSub.remove();
+      responseSub.remove();
+    };
+  }, [db, syncList]);
 
   useFocusEffect(
     useCallback(() => {
@@ -146,7 +201,25 @@ export default function ShoppingListScreen() {
   );
 
   const activeItems = useMemo(() => items.filter((item) => !item.boughtAt), [items]);
-  const boughtItems = useMemo(() => items.filter((item) => item.boughtAt), [items]);
+  const boughtSections = useMemo(
+    () =>
+      getVisibleBoughtSections(items, language, {
+        today: text.boughtToday,
+        yesterday: text.boughtYesterday,
+      }),
+    [items, language, text.boughtToday, text.boughtYesterday],
+  );
+  const visibleBoughtCount = useMemo(
+    () => boughtSections.reduce((total, section) => total + section.items.length, 0),
+    [boughtSections],
+  );
+  const hasVisibleItems = activeItems.length > 0 || visibleBoughtCount > 0;
+
+  const triggerLightHaptic = () => {
+    if (Platform.OS !== 'web') {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    }
+  };
 
   const handleAdd = async () => {
     const name = itemName.trim();
@@ -158,6 +231,8 @@ export default function ShoppingListScreen() {
     setErrorMessage(null);
     try {
       await addShoppingItem(db, name);
+      pendingNotifyEvents.current.push({ type: 'added', itemName: name });
+      triggerLightHaptic();
       setItemName('');
       Keyboard.dismiss();
       await refreshItems();
@@ -173,7 +248,12 @@ export default function ShoppingListScreen() {
   const handleToggleBought = async (item: ShoppingItem) => {
     setErrorMessage(null);
     try {
-      await setShoppingItemBought(db, item.id, !item.boughtAt);
+      const nextBought = !item.boughtAt;
+      await setShoppingItemBought(db, item.id, nextBought);
+      if (nextBought) {
+        pendingNotifyEvents.current.push({ type: 'bought', itemName: item.name });
+      }
+      triggerLightHaptic();
       await refreshItems();
       void syncList();
     } catch (error) {
@@ -368,30 +448,39 @@ export default function ShoppingListScreen() {
                 />
               </View>
               <Text style={[styles.emptyTitle, { color: theme.text }]}>
-                {items.length ? text.noActiveTitle : text.emptyTitle}
+                {hasVisibleItems ? text.noActiveTitle : text.emptyTitle}
               </Text>
               <Text style={[styles.emptySubtitle, { color: theme.textSecondary }]}>
-                {items.length ? text.noActiveSubtitle : text.emptySubtitle}
+                {hasVisibleItems ? text.noActiveSubtitle : text.emptySubtitle}
               </Text>
             </View>
           )}
 
-          {boughtItems.length ? (
+          {boughtSections.length ? (
             <>
               <View style={[styles.boughtDivider, { backgroundColor: theme.border }]} />
               <View style={styles.listHeader}>
                 <Text style={[styles.sectionTitle, { color: theme.textSecondary }]}>{text.boughtTitle}</Text>
-                <Text style={[styles.count, { color: theme.textMuted }]}>{boughtItems.length}</Text>
+                <Text style={[styles.count, { color: theme.textMuted }]}>{visibleBoughtCount}</Text>
               </View>
-              <View style={styles.itemsList}>
-                {boughtItems.map((item) => (
-                  <ShoppingItemRow
-                    item={item}
-                    key={item.id}
-                    onRemove={handleRemove}
-                    onToggleBought={handleToggleBought}
-                    text={text}
-                  />
+              <View style={styles.boughtSections}>
+                {boughtSections.map((section) => (
+                  <View key={section.dateKey} style={styles.boughtSection}>
+                    <Text style={[styles.dateSectionTitle, { color: theme.textMuted }]}>
+                      {section.label}
+                    </Text>
+                    <View style={styles.itemsList}>
+                      {section.items.map((item) => (
+                        <ShoppingItemRow
+                          item={item}
+                          key={item.id}
+                          onRemove={handleRemove}
+                          onToggleBought={handleToggleBought}
+                          text={text}
+                        />
+                      ))}
+                    </View>
+                  </View>
                 ))}
               </View>
             </>
@@ -596,6 +685,14 @@ const styles = StyleSheet.create({
   retryText: { fontSize: 13, fontWeight: '700' },
   loading: { marginTop: 25 },
   boughtDivider: { height: 1, marginTop: 27, marginBottom: 20 },
+  boughtSections: { gap: 18 },
+  boughtSection: { gap: 8 },
+  dateSectionTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+  },
   disabled: { opacity: 0.45 },
   pressed: { opacity: 0.75 },
 });

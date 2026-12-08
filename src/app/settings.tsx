@@ -13,6 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useSQLiteContext } from 'expo-sqlite';
 
 import { AppUpdatesCard } from '@/components/app-updates-card';
+import { NotificationsCard } from '@/components/notifications-card';
 import { useTheme } from '@/hooks/use-theme';
 import { useAppPreferences } from '@/providers/app-preferences-provider';
 import type { Language } from '@/constants/translations';
@@ -311,6 +312,8 @@ export default function SettingsScreen() {
             </>
           )}
         </View>
+
+        <NotificationsCard />
 
         <AppUpdatesCard />
       </ScrollView>
