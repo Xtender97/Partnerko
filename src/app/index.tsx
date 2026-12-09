@@ -164,8 +164,22 @@ export default function ShoppingListScreen() {
         .catch(() => {});
     };
 
+    const handleNotificationResponse = (response: Notifications.NotificationResponse) => {
+      triggerSyncOnPush();
+      const data = response.notification.request.content.data;
+      if (
+        typeof data === 'object' &&
+        data !== null &&
+        (data.type === 'task_reminder' || data.type === 'task_update')
+      ) {
+        router.push('/tasks');
+      }
+    };
+
     const receivedSub = Notifications.addNotificationReceivedListener(triggerSyncOnPush);
-    const responseSub = Notifications.addNotificationResponseReceivedListener(triggerSyncOnPush);
+    const responseSub = Notifications.addNotificationResponseReceivedListener(
+      handleNotificationResponse,
+    );
     return () => {
       receivedSub.remove();
       responseSub.remove();

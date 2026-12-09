@@ -20,9 +20,11 @@ import type { Language } from '@/constants/translations';
 import {
   deleteDriveConnection,
   getDriveConnection,
+  getTasks,
   saveDriveConnection,
   type DriveConnection,
 } from '@/storage/database';
+import { reconcileTaskReminders } from '@/services/notifications';
 import {
   createSharedShoppingList,
   isGoogleDriveConfigured,
@@ -74,6 +76,9 @@ export default function SettingsScreen() {
     setIsSavingLanguage(true);
     try {
       await changeLanguage(nextLanguage);
+      void getTasks(db)
+        .then((tasks) => reconcileTaskReminders(tasks, nextLanguage))
+        .catch(() => {});
     } finally {
       setIsSavingLanguage(false);
     }

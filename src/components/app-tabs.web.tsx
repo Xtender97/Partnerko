@@ -28,6 +28,14 @@ export default function AppTabs() {
             />
             <Text style={[styles.tabLabel, { color: theme.primary }]}>{text.navShopping}</Text>
           </TabTrigger>
+          <TabTrigger name="tasks" href="/tasks" style={styles.tabTrigger}>
+            <SymbolView
+              name={{ ios: 'checklist', android: 'checklist', web: 'checklist' }}
+              size={18}
+              tintColor={theme.textSecondary}
+            />
+            <Text style={[styles.tabLabel, { color: theme.textSecondary }]}>{text.navTasks}</Text>
+          </TabTrigger>
           <TabTrigger name="settings" href="/settings" style={styles.tabTrigger}>
             <SymbolView
               name={{ ios: 'gearshape', android: 'settings', web: 'settings' }}

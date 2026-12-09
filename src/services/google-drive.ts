@@ -2,14 +2,21 @@ import { Platform } from 'react-native';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import type { Language } from '@/constants/translations';
+import { reconcileTaskReminders } from '@/services/notifications';
 import {
   applySyncedShoppingItems,
+  applySyncedTasks,
   getDriveConnection,
   getSyncableShoppingItems,
+  getSyncableTasks,
+  getTasks,
   type DriveConnection,
   type SharedShoppingItem,
+  type SharedTaskItem,
   type SyncableShoppingItem,
+  type SyncableTaskItem,
 } from '@/storage/database';
+import { clampRecurrenceInterval } from '@/utils/tasks';
 
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
@@ -430,11 +437,87 @@ export interface LocalDeviceRegistrationInput {
 
 interface SharedShoppingFile {
   items: SharedShoppingItem[];
+  tasks: SharedTaskItem[];
   devices: SharedDeviceRegistration[];
 }
 
 function isValidTimestamp(value: unknown): value is string {
   return typeof value === 'string' && Number.isFinite(Date.parse(value));
+}
+
+function isOptionalTimestamp(value: unknown): value is string | null | undefined {
+  return value === null || value === undefined || isValidTimestamp(value);
+}
+
+function parseSharedTasks(value: unknown): SharedTaskItem[] {
+  if (value === undefined) {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    throw new Error('The shared Drive file contains an unsupported tasks format.');
+  }
+
+  const ids = new Set<string>();
+  return value.map((task): SharedTaskItem => {
+    if (
+      !isRecord(task) ||
+      typeof task.id !== 'string' ||
+      !task.id ||
+      typeof task.title !== 'string' ||
+      !(task.notes === null || task.notes === undefined || typeof task.notes === 'string') ||
+      !isOptionalTimestamp(task.dueAt) ||
+      !isOptionalTimestamp(task.remindAt) ||
+      !(
+        task.recurrenceUnit === null ||
+        task.recurrenceUnit === undefined ||
+        task.recurrenceUnit === 'week' ||
+        task.recurrenceUnit === 'month'
+      ) ||
+      !(
+        task.recurrenceInterval === null ||
+        task.recurrenceInterval === undefined ||
+        (typeof task.recurrenceInterval === 'number' &&
+          Number.isFinite(task.recurrenceInterval) &&
+          task.recurrenceInterval >= 1)
+      ) ||
+      !isOptionalTimestamp(task.completedAt) ||
+      !isOptionalTimestamp(task.lastCompletedAt) ||
+      !isValidTimestamp(task.createdAt) ||
+      !isValidTimestamp(task.updatedAt) ||
+      !isOptionalTimestamp(task.deletedAt)
+    ) {
+      throw new Error('The shared Drive file contains an invalid task.');
+    }
+    if (ids.has(task.id)) {
+      throw new Error('The shared Drive file contains duplicate tasks.');
+    }
+    ids.add(task.id);
+
+    const recurrenceUnit =
+      task.recurrenceUnit === 'week' || task.recurrenceUnit === 'month'
+        ? task.recurrenceUnit
+        : null;
+    const recurrenceInterval = recurrenceUnit
+      ? clampRecurrenceInterval(
+          typeof task.recurrenceInterval === 'number' ? task.recurrenceInterval : 1,
+        )
+      : null;
+
+    return {
+      id: task.id,
+      title: task.title,
+      notes: task.notes ?? null,
+      dueAt: task.dueAt ?? null,
+      remindAt: task.remindAt ?? null,
+      recurrenceUnit,
+      recurrenceInterval,
+      completedAt: task.completedAt ?? null,
+      lastCompletedAt: task.lastCompletedAt ?? null,
+      createdAt: task.createdAt,
+      updatedAt: task.updatedAt,
+      deletedAt: task.deletedAt ?? null,
+    };
+  });
 }
 
 function parseSharedDevices(value: unknown): SharedDeviceRegistration[] {
@@ -507,6 +590,7 @@ function parseSharedShoppingFile(value: unknown): SharedShoppingFile {
 
   return {
     items,
+    tasks: parseSharedTasks(value.tasks),
     devices: parseSharedDevices(value.devices),
   };
 }
@@ -605,9 +689,79 @@ function mergeShoppingItems(
   );
 }
 
+function toSharedTaskItem(task: SyncableTaskItem): SharedTaskItem {
+  return {
+    id: task.id,
+    title: task.title,
+    notes: task.notes,
+    dueAt: task.dueAt,
+    remindAt: task.remindAt,
+    recurrenceUnit: task.recurrenceUnit,
+    recurrenceInterval: task.recurrenceInterval,
+    completedAt: task.completedAt,
+    lastCompletedAt: task.lastCompletedAt,
+    createdAt: task.createdAt,
+    updatedAt: task.updatedAt,
+    deletedAt: task.deletedAt,
+  };
+}
+
+function chooseNewerTaskItem(first: SharedTaskItem, second: SharedTaskItem): SharedTaskItem {
+  const firstTime = Date.parse(first.updatedAt);
+  const secondTime = Date.parse(second.updatedAt);
+  if (firstTime !== secondTime) {
+    return firstTime > secondTime ? first : second;
+  }
+  if (Boolean(first.deletedAt) !== Boolean(second.deletedAt)) {
+    return first.deletedAt ? first : second;
+  }
+
+  const firstValue = JSON.stringify([
+    first.title,
+    first.notes,
+    first.dueAt,
+    first.remindAt,
+    first.recurrenceUnit,
+    first.recurrenceInterval,
+    first.completedAt,
+    first.lastCompletedAt,
+    first.createdAt,
+    first.deletedAt,
+  ]);
+  const secondValue = JSON.stringify([
+    second.title,
+    second.notes,
+    second.dueAt,
+    second.remindAt,
+    second.recurrenceUnit,
+    second.recurrenceInterval,
+    second.completedAt,
+    second.lastCompletedAt,
+    second.createdAt,
+    second.deletedAt,
+  ]);
+  return firstValue >= secondValue ? first : second;
+}
+
+function mergeTaskItems(
+  first: SharedTaskItem[],
+  second: SharedTaskItem[],
+): SharedTaskItem[] {
+  const tasksById = new Map<string, SharedTaskItem>();
+  for (const task of [...first, ...second]) {
+    const existing = tasksById.get(task.id);
+    tasksById.set(task.id, existing ? chooseNewerTaskItem(existing, task) : task);
+  }
+
+  return [...tasksById.values()].sort((firstTask, secondTask) =>
+    firstTask.id < secondTask.id ? -1 : firstTask.id > secondTask.id ? 1 : 0,
+  );
+}
+
 function shoppingListContents(
   items: SharedShoppingItem[],
   devices: SharedDeviceRegistration[] = [],
+  tasks: SharedTaskItem[] = [],
 ) {
   const normalizedItems = items.map((item) => ({
     id: item.id,
@@ -618,32 +772,50 @@ function shoppingListContents(
     deletedAt: item.deletedAt,
   }));
 
-  if (!devices.length) {
-    return JSON.stringify({
-      app: 'Partnerko',
-      schemaVersion: 1,
-      items: normalizedItems,
-    });
-  }
-
-  const normalizedDevices = [...devices]
-    .sort((first, second) =>
-      first.deviceId < second.deviceId ? -1 : first.deviceId > second.deviceId ? 1 : 0,
-    )
-    .map((device) => ({
-      deviceId: device.deviceId,
-      accountEmail: device.accountEmail,
-      pushToken: device.pushToken,
-      language: device.language,
-      updatedAt: device.updatedAt,
-    }));
-
-  return JSON.stringify({
+  const payload: {
+    app: 'Partnerko';
+    schemaVersion: 1;
+    items: SharedShoppingItem[];
+    tasks?: SharedTaskItem[];
+    devices?: SharedDeviceRegistration[];
+  } = {
     app: 'Partnerko',
     schemaVersion: 1,
     items: normalizedItems,
-    devices: normalizedDevices,
-  });
+  };
+
+  if (tasks.length > 0) {
+    payload.tasks = tasks.map((task) => ({
+      id: task.id,
+      title: task.title,
+      notes: task.notes,
+      dueAt: task.dueAt,
+      remindAt: task.remindAt,
+      recurrenceUnit: task.recurrenceUnit,
+      recurrenceInterval: task.recurrenceInterval,
+      completedAt: task.completedAt,
+      lastCompletedAt: task.lastCompletedAt,
+      createdAt: task.createdAt,
+      updatedAt: task.updatedAt,
+      deletedAt: task.deletedAt,
+    }));
+  }
+
+  if (devices.length > 0) {
+    payload.devices = [...devices]
+      .sort((first, second) =>
+        first.deviceId < second.deviceId ? -1 : first.deviceId > second.deviceId ? 1 : 0,
+      )
+      .map((device) => ({
+        deviceId: device.deviceId,
+        accountEmail: device.accountEmail,
+        pushToken: device.pushToken,
+        language: device.language,
+        updatedAt: device.updatedAt,
+      }));
+  }
+
+  return JSON.stringify(payload);
 }
 
 async function readSharedShoppingFile(
@@ -671,6 +843,7 @@ async function writeSharedShoppingFile(
   fileId: string,
   items: SharedShoppingItem[],
   devices: SharedDeviceRegistration[],
+  tasks: SharedTaskItem[],
 ) {
   await driveRequest(
     access,
@@ -678,12 +851,26 @@ async function writeSharedShoppingFile(
     {
       method: 'PATCH',
       contentType: 'application/json; charset=UTF-8',
-      body: shoppingListContents(items, devices),
+      body: shoppingListContents(items, devices, tasks),
     },
   );
 }
 
+let activeSyncChain: Promise<void> = Promise.resolve();
+
 export async function syncShoppingList(
+  db: SQLiteDatabase,
+  options?: { localDevice?: LocalDeviceRegistrationInput },
+) {
+  const run = activeSyncChain.then(() => runSyncShoppingList(db, options));
+  activeSyncChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+async function runSyncShoppingList(
   db: SQLiteDatabase,
   options?: { localDevice?: LocalDeviceRegistrationInput },
 ) {
@@ -693,13 +880,18 @@ export async function syncShoppingList(
   }
 
   const access = await getDriveAccessForSync(connection);
-  let snapshot = await getSyncableShoppingItems(db);
+  let itemsSnapshot = await getSyncableShoppingItems(db);
+  let tasksSnapshot = await getSyncableTasks(db);
 
   for (let attempt = 0; attempt < MAX_SYNC_ATTEMPTS; attempt += 1) {
     const remoteFile = await readSharedShoppingFile(access, connection.fileId);
     const mergedItems = mergeShoppingItems(
-      snapshot.map(toSharedShoppingItem),
+      itemsSnapshot.map(toSharedShoppingItem),
       remoteFile.items,
+    );
+    const mergedTasks = mergeTaskItems(
+      tasksSnapshot.map(toSharedTaskItem),
+      remoteFile.tasks,
     );
     const mergedDevices = mergeSharedDevices(
       remoteFile.devices,
@@ -709,26 +901,48 @@ export async function syncShoppingList(
     let confirmedFile = remoteFile;
 
     if (
-      shoppingListContents(mergedItems, mergedDevices) !==
-      shoppingListContents(remoteFile.items, remoteFile.devices)
+      shoppingListContents(mergedItems, mergedDevices, mergedTasks) !==
+      shoppingListContents(remoteFile.items, remoteFile.devices, remoteFile.tasks)
     ) {
-      await writeSharedShoppingFile(access, connection.fileId, mergedItems, mergedDevices);
+      await writeSharedShoppingFile(
+        access,
+        connection.fileId,
+        mergedItems,
+        mergedDevices,
+        mergedTasks,
+      );
       confirmedFile = await readSharedShoppingFile(access, connection.fileId);
       if (
-        shoppingListContents(mergedItems, mergedDevices) !==
-        shoppingListContents(confirmedFile.items, confirmedFile.devices)
+        shoppingListContents(mergedItems, mergedDevices, mergedTasks) !==
+        shoppingListContents(
+          confirmedFile.items,
+          confirmedFile.devices,
+          confirmedFile.tasks,
+        )
       ) {
-        snapshot = await getSyncableShoppingItems(db);
+        itemsSnapshot = await getSyncableShoppingItems(db);
+        tasksSnapshot = await getSyncableTasks(db);
         continue;
       }
     }
 
-    const hasPendingChanges = await applySyncedShoppingItems(
+    const hasPendingItems = await applySyncedShoppingItems(
       db,
-      snapshot,
+      itemsSnapshot,
       confirmedFile.items,
     );
-    if (!hasPendingChanges) {
+    const hasPendingTasks = await applySyncedTasks(
+      db,
+      tasksSnapshot,
+      confirmedFile.tasks,
+    );
+    if (!hasPendingItems && !hasPendingTasks) {
+      const currentTasks = await getTasks(db);
+      void reconcileTaskReminders(
+        currentTasks,
+        options?.localDevice?.language ?? 'sr',
+      );
+
       const localDeviceId = options?.localDevice?.deviceId;
       const localPushToken = options?.localDevice?.pushToken;
       const partnerDevices = confirmedFile.devices.filter(
@@ -739,18 +953,22 @@ export async function syncShoppingList(
       );
       return {
         itemCount: confirmedFile.items.filter((item) => !item.deletedAt).length,
+        taskCount: confirmedFile.tasks.filter((task) => !task.deletedAt).length,
         syncedAt: new Date().toISOString(),
         partnerDevices,
       };
     }
 
-    snapshot = await getSyncableShoppingItems(db);
+    itemsSnapshot = await getSyncableShoppingItems(db);
+    tasksSnapshot = await getSyncableTasks(db);
   }
 
   throw new Error(
     'The shared list changed repeatedly during sync. Your local changes are saved; try syncing again.',
   );
 }
+
+export const syncSharedData = syncShoppingList;
 
 function validateEmail(email: string) {
   const normalized = email.trim();

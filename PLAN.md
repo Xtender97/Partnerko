@@ -62,10 +62,11 @@
 
 ## Phase 2 — Shared tasks and reminders
 
-- [ ] Add shared task creation, editing, completion, and deletion, with due dates and reminder times.
-- [ ] Schedule, update, and cancel local notifications as each phone syncs task changes.
-- [ ] Explain notification permissions and the requirement to sync a task before its reminder can be delivered on that phone.
-- [ ] Verify task and reminder behavior on both phones, including edits, completion, offline changes, and later sync.
+- [x] Add shared task creation, editing, completion, and deletion, with due dates and reminder times.
+- [x] Support recurring tasks — weekly, monthly, and custom intervals (e.g., every N weeks or every N months such as every 3 months) — advancing the due date and reminder to the next occurrence on completion without duplicating tasks across syncs.
+- [x] Schedule, update, and cancel local notifications as each phone syncs task changes (including rescheduling when a recurring task advances).
+- [x] Explain notification permissions and the requirement to sync a task before its reminder can be delivered on that phone.
+- [x] Verify task and reminder behavior on both phones, including one-time and recurring tasks, edits, completion, offline changes, and later sync.
 
 ## Phase 3 — Spending, budgets, and receipt QR
 

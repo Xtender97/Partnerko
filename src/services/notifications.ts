@@ -2,9 +2,13 @@ import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import {
   AndroidImportance,
+  SchedulableTriggerInputTypes,
+  cancelScheduledNotificationAsync,
+  getAllScheduledNotificationsAsync,
   getExpoPushTokenAsync,
   getPermissionsAsync,
   requestPermissionsAsync,
+  scheduleNotificationAsync,
   setNotificationChannelAsync,
   setNotificationHandler,
   type PermissionStatus,
@@ -13,14 +17,22 @@ import { Platform } from 'react-native';
 
 import type { Language } from '@/constants/translations';
 import type { SharedDeviceRegistration } from '@/services/google-drive';
+import type { TaskItem } from '@/storage/database';
 
 const EXPO_PUSH_ENDPOINT = 'https://exp.host/--/api/v2/push/send';
 const DEFAULT_CHANNEL_ID = 'default';
+const TASK_REMINDER_PREFIX = 'partnerko-task-';
+const MIN_REMINDER_LEAD_MS = 5_000;
 
-export type PartnerActivityEvent = {
-  type: 'added' | 'bought';
-  itemName: string;
-};
+export type PartnerActivityEvent =
+  | {
+      type: 'added' | 'bought';
+      itemName: string;
+    }
+  | {
+      type: 'task_added' | 'task_completed';
+      taskTitle: string;
+    };
 
 export type NotificationPermissionState = 'granted' | 'denied' | 'undetermined' | 'unsupported';
 
@@ -161,11 +173,124 @@ function formatActivityBody(names: string[]): string {
   return `${uniqueNames[0]}, ${uniqueNames[1]} (+${uniqueNames.length - 2})`;
 }
 
-function getNotificationTitle(type: PartnerActivityEvent['type'], language: Language): string {
-  if (type === 'added') {
-    return language === 'sr' ? 'Nova stavka na listi' : 'New item on the list';
+function getNotificationTitle(
+  type: PartnerActivityEvent['type'],
+  language: Language,
+): string {
+  switch (type) {
+    case 'added':
+      return language === 'sr' ? 'Nova stavka na listi' : 'New item on the list';
+    case 'bought':
+      return language === 'sr' ? 'Kupljeno' : 'Marked as bought';
+    case 'task_added':
+      return language === 'sr' ? 'Novi zajednički zadatak' : 'New shared task';
+    case 'task_completed':
+      return language === 'sr' ? 'Zadatak je obavljen' : 'Task completed';
   }
-  return language === 'sr' ? 'Kupljeno' : 'Marked as bought';
+}
+
+function getPushCategoryType(
+  type: PartnerActivityEvent['type'],
+): 'shopping_update' | 'task_update' {
+  return type === 'task_added' || type === 'task_completed'
+    ? 'task_update'
+    : 'shopping_update';
+}
+
+export async function reconcileTaskReminders(
+  tasks: TaskItem[],
+  language: Language,
+): Promise<{ scheduledCount: number; permissionGranted: boolean }> {
+  if (Platform.OS === 'web') {
+    return { scheduledCount: 0, permissionGranted: false };
+  }
+
+  try {
+    const permission = await getPermissionsAsync();
+    if (permission.status !== 'granted') {
+      return { scheduledCount: 0, permissionGranted: false };
+    }
+
+    await ensureAndroidNotificationChannel();
+
+    const nowThreshold = Date.now() + MIN_REMINDER_LEAD_MS;
+    const desiredById = new Map<string, TaskItem & { remindAt: string }>();
+    for (const task of tasks) {
+      if (task.completedAt !== null || !task.remindAt) {
+        continue;
+      }
+      const remindMs = Date.parse(task.remindAt);
+      if (!Number.isFinite(remindMs) || remindMs <= nowThreshold) {
+        continue;
+      }
+      desiredById.set(`${TASK_REMINDER_PREFIX}${task.id}`, {
+        ...task,
+        remindAt: task.remindAt,
+      });
+    }
+
+    const scheduled = await getAllScheduledNotificationsAsync();
+    const keptIdentifiers = new Set<string>();
+
+    for (const request of scheduled) {
+      if (!request.identifier.startsWith(TASK_REMINDER_PREFIX)) {
+        continue;
+      }
+      const desired = desiredById.get(request.identifier);
+      const data = request.content.data;
+      const isMatching =
+        desired !== undefined &&
+        typeof data === 'object' &&
+        data !== null &&
+        data.remindAt === desired.remindAt &&
+        data.title === desired.title &&
+        data.language === language &&
+        data.delivery === 'alarmClock';
+
+      if (isMatching) {
+        keptIdentifiers.add(request.identifier);
+      } else {
+        await cancelScheduledNotificationAsync(request.identifier);
+      }
+    }
+
+    for (const [identifier, task] of desiredById.entries()) {
+      if (keptIdentifiers.has(identifier)) {
+        continue;
+      }
+      const triggerDate = new Date(Date.parse(task.remindAt));
+      await scheduleNotificationAsync({
+        identifier,
+        content: {
+          title: language === 'sr' ? 'Podsetnik za zadatak' : 'Task reminder',
+          body: task.title,
+          sound: 'default',
+          data: {
+            type: 'task_reminder',
+            taskId: task.id,
+            remindAt: task.remindAt,
+            title: task.title,
+            language,
+            delivery: 'alarmClock',
+          },
+        },
+        trigger: {
+          type: SchedulableTriggerInputTypes.DATE,
+          date: triggerDate,
+          channelId: DEFAULT_CHANNEL_ID,
+          delivery: 'alarmClock',
+        },
+      });
+    }
+
+    return {
+      scheduledCount: desiredById.size,
+      permissionGranted: true,
+    };
+  } catch (error) {
+    console.warn('Failed to reconcile local task reminders.', error);
+    return { scheduledCount: 0, permissionGranted: false };
+  }
 }
 
 export async function notifyPartnerDevices(
@@ -179,34 +304,51 @@ export async function notifyPartnerDevices(
   const groupedNames: Record<PartnerActivityEvent['type'], string[]> = {
     added: [],
     bought: [],
+    task_added: [],
+    task_completed: [],
   };
   for (const event of events) {
-    groupedNames[event.type].push(event.itemName);
+    switch (event.type) {
+      case 'added':
+      case 'bought':
+        groupedNames[event.type].push(event.itemName);
+        break;
+      case 'task_added':
+      case 'task_completed':
+        groupedNames[event.type].push(event.taskTitle);
+        break;
+    }
   }
 
   const messages: {
     to: string;
     sound: 'default';
+    priority: 'high';
     channelId: string;
     title: string;
     body: string;
-    data: { type: 'shopping_update'; action: PartnerActivityEvent['type'] };
+    data: {
+      type: 'shopping_update' | 'task_update';
+      action: PartnerActivityEvent['type'];
+    };
   }[] = [];
 
-  for (const action of ['added', 'bought'] as const) {
+  for (const action of ['added', 'bought', 'task_added', 'task_completed'] as const) {
     const body = formatActivityBody(groupedNames[action]);
     if (!body) {
       continue;
     }
 
+    const categoryType = getPushCategoryType(action);
     for (const device of partnerDevices) {
       messages.push({
         to: device.pushToken,
         sound: 'default',
+        priority: 'high',
         channelId: DEFAULT_CHANNEL_ID,
         title: getNotificationTitle(action, device.language),
         body,
-        data: { type: 'shopping_update', action },
+        data: { type: categoryType, action },
       });
     }
   }

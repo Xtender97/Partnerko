@@ -16,10 +16,11 @@ import { useAppPreferences } from '@/providers/app-preferences-provider';
 import { syncShoppingList } from '@/services/google-drive';
 import {
   getNotificationStatus,
+  reconcileTaskReminders,
   registerForPushNotificationsAsync,
   type NotificationPermissionState,
 } from '@/services/notifications';
-import { getDriveConnection, getOrCreateDeviceId } from '@/storage/database';
+import { getDriveConnection, getOrCreateDeviceId, getTasks } from '@/storage/database';
 
 /**
  * Displays push notification permission status and controls in Settings.
@@ -77,6 +78,11 @@ export function NotificationsCard() {
         return;
       }
 
+      if (result.status === 'granted') {
+        const tasks = await getTasks(db);
+        await reconcileTaskReminders(tasks, language);
+      }
+
       if (result.token) {
         const connection = await getDriveConnection(db);
         if (connection) {
@@ -128,6 +134,10 @@ export function NotificationsCard() {
         <Text style={[styles.statusText, { color: statusColor }]}>{statusText}</Text>
       </View>
 
+      <Text style={[styles.syncNote, { color: theme.textSecondary }]}>
+        {text.notificationsTaskSyncNote}
+      </Text>
+
       {errorMessage ? (
         <Text accessibilityRole="alert" style={[styles.errorMessage, { color: theme.error }]}>
           {text.notificationsError} {errorMessage}
@@ -168,6 +178,7 @@ const styles = StyleSheet.create({
   description: { fontSize: 14, lineHeight: 20, marginTop: 5 },
   statusBox: { borderRadius: 15, padding: 12, marginTop: 15 },
   statusText: { fontSize: 13, lineHeight: 19, fontWeight: '600' },
+  syncNote: { fontSize: 12, lineHeight: 17, marginTop: 11 },
   errorMessage: { fontSize: 13, lineHeight: 19, marginTop: 12 },
   actionButton: {
     minHeight: 46,
