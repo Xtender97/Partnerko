@@ -1,4 +1,10 @@
 import type { Language } from '@/constants/translations';
+import {
+  computeAlertTimestamp,
+  computeDayBeforeAtNine,
+  computeOneDayBefore,
+  inferAlertPreset,
+} from '@/utils/task-schedule';
 
 export type RecurrenceUnit = 'week' | 'month';
 
@@ -83,13 +89,33 @@ export function advanceRecurringTaskDates(params: {
   const parsedRemindMs = params.remindAt ? Date.parse(params.remindAt) : Number.NaN;
   let nextRemind: Date | null = null;
   if (Number.isFinite(parsedRemindMs)) {
-    const baseRemind = new Date(parsedRemindMs);
-    nextRemind = addRecurrenceInterval(baseRemind, params.recurrenceUnit, safeInterval * steps);
-    if (nextRemind.getTime() <= now.getTime() && hasValidDue) {
-      const offsetMs = baseDue.getTime() - baseRemind.getTime();
-      const offsetCandidate = new Date(nextDue.getTime() - offsetMs);
-      if (offsetCandidate.getTime() > now.getTime()) {
-        nextRemind = offsetCandidate;
+    const nextDueIso = nextDue.toISOString();
+    const preset = hasValidDue ? inferAlertPreset(params.dueAt, params.remindAt) : 'custom';
+
+    if (preset === 'day_before_9am') {
+      const computed = computeDayBeforeAtNine(nextDueIso);
+      if (computed) {
+        nextRemind = new Date(computed);
+      }
+    } else if (preset === '1d_before') {
+      const computed = computeOneDayBefore(nextDueIso);
+      if (computed) {
+        nextRemind = new Date(computed);
+      }
+    } else if (preset === 'at_due' || preset === '15m_before' || preset === '1h_before') {
+      const computed = computeAlertTimestamp(nextDueIso, preset);
+      if (computed) {
+        nextRemind = new Date(computed);
+      }
+    } else {
+      const baseRemind = new Date(parsedRemindMs);
+      nextRemind = addRecurrenceInterval(baseRemind, params.recurrenceUnit, safeInterval * steps);
+      if (nextRemind.getTime() <= now.getTime() && hasValidDue) {
+        const offsetMs = baseDue.getTime() - baseRemind.getTime();
+        const offsetCandidate = new Date(nextDue.getTime() - offsetMs);
+        if (offsetCandidate.getTime() > now.getTime()) {
+          nextRemind = offsetCandidate;
+        }
       }
     }
   }

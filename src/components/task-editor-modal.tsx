@@ -1,7 +1,3 @@
-import {
-  DateTimePicker,
-  type DateTimePickerChangeEvent,
-} from '@expo/ui/community/datetime-picker';
 import { SymbolView } from 'expo-symbols';
 import { useState } from 'react';
 import {
@@ -15,25 +11,30 @@ import {
   Text,
   TextInput,
   View,
-  useColorScheme,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import {
+  SchedulePickerSheet,
+  type SchedulePickerResult,
+} from '@/components/schedule-picker-sheet';
 import { useTheme } from '@/hooks/use-theme';
 import { useAppPreferences } from '@/providers/app-preferences-provider';
 import type { TaskInput, TaskItem } from '@/storage/database';
 import { formatCreatedMeta } from '@/utils/author';
 import {
-  MAX_RECURRENCE_INTERVAL,
-  MIN_RECURRENCE_INTERVAL,
+  computeAlertTimestamp,
+  inferAlertPreset,
+  type AlertPreset,
+} from '@/utils/task-schedule';
+import {
   clampRecurrenceInterval,
   formatRecurrenceLabel,
   formatTaskDateTime,
   type RecurrenceUnit,
 } from '@/utils/tasks';
 
-type ActivePicker = 'dueDate' | 'dueTime' | 'remindDate' | 'remindTime' | null;
-type RecurrencePreset = 'none' | 'weekly' | 'monthly' | 'quarterly' | 'custom';
+type ActiveSheet = 'due' | 'alertOptions' | 'alertCustom' | null;
 
 interface TaskEditorModalProps {
   visible: boolean;
@@ -44,63 +45,6 @@ interface TaskEditorModalProps {
   onDelete?: (taskId: string) => Promise<void>;
 }
 
-function defaultDueAtIso(): string {
-  const now = new Date();
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 18, 0, 0, 0).toISOString();
-}
-
-function presetForTask(task: TaskItem | null): {
-  preset: RecurrencePreset;
-  unit: RecurrenceUnit;
-  interval: number;
-} {
-  if (!task?.recurrenceUnit || !task.recurrenceInterval) {
-    return { preset: 'none', unit: 'week', interval: 1 };
-  }
-  const interval = clampRecurrenceInterval(task.recurrenceInterval);
-  if (task.recurrenceUnit === 'week' && interval === 1) {
-    return { preset: 'weekly', unit: 'week', interval: 1 };
-  }
-  if (task.recurrenceUnit === 'month' && interval === 1) {
-    return { preset: 'monthly', unit: 'month', interval: 1 };
-  }
-  if (task.recurrenceUnit === 'month' && interval === 3) {
-    return { preset: 'quarterly', unit: 'month', interval: 3 };
-  }
-  return { preset: 'custom', unit: task.recurrenceUnit, interval };
-}
-
-function mergeDatePart(baseIso: string | null, selected: Date, fallbackHour: number): string {
-  const base = baseIso && Number.isFinite(Date.parse(baseIso)) ? new Date(baseIso) : null;
-  return new Date(
-    selected.getFullYear(),
-    selected.getMonth(),
-    selected.getDate(),
-    base ? base.getHours() : fallbackHour,
-    base ? base.getMinutes() : 0,
-    0,
-    0,
-  ).toISOString();
-}
-
-function mergeTimePart(baseIso: string | null, selected: Date, fallbackIso: string | null): string {
-  const fallback =
-    baseIso && Number.isFinite(Date.parse(baseIso))
-      ? new Date(baseIso)
-      : fallbackIso && Number.isFinite(Date.parse(fallbackIso))
-        ? new Date(fallbackIso)
-        : new Date();
-  return new Date(
-    fallback.getFullYear(),
-    fallback.getMonth(),
-    fallback.getDate(),
-    selected.getHours(),
-    selected.getMinutes(),
-    0,
-    0,
-  ).toISOString();
-}
-
 export function TaskEditorModal({
   visible,
   task,
@@ -109,19 +53,34 @@ export function TaskEditorModal({
   onSave,
   onDelete,
 }: TaskEditorModalProps) {
+  const [activeSheet, setActiveSheet] = useState<ActiveSheet>(null);
+
+  const handleCloseModal = () => {
+    setActiveSheet(null);
+    onClose();
+  };
+
   return (
     <Modal
       animationType="slide"
-      onRequestClose={onClose}
+      onRequestClose={() => {
+        if (activeSheet !== null) {
+          setActiveSheet(null);
+        } else {
+          handleCloseModal();
+        }
+      }}
       presentationStyle="pageSheet"
       visible={visible}>
       {visible ? (
         <TaskEditorForm
+          activeSheet={activeSheet}
           isSaving={isSaving}
           key={task?.id ?? 'new'}
-          onClose={onClose}
+          onClose={handleCloseModal}
           onDelete={onDelete}
           onSave={onSave}
+          setActiveSheet={setActiveSheet}
           task={task}
         />
       ) : null}
@@ -132,25 +91,33 @@ export function TaskEditorModal({
 function TaskEditorForm({
   task,
   isSaving,
+  activeSheet,
+  setActiveSheet,
   onClose,
   onSave,
   onDelete,
-}: Omit<TaskEditorModalProps, 'visible'>) {
+}: Omit<TaskEditorModalProps, 'visible'> & {
+  activeSheet: ActiveSheet;
+  setActiveSheet: (sheet: ActiveSheet) => void;
+}) {
   const theme = useTheme();
-  const colorScheme = useColorScheme();
   const { language, text } = useAppPreferences();
-  const initialRecurrence = presetForTask(task);
 
   const [title, setTitle] = useState(task?.title ?? '');
   const [notes, setNotes] = useState(task?.notes ?? '');
   const [dueAt, setDueAt] = useState<string | null>(task?.dueAt ?? null);
   const [remindAt, setRemindAt] = useState<string | null>(task?.remindAt ?? null);
-  const [recurrencePreset, setRecurrencePreset] = useState<RecurrencePreset>(
-    initialRecurrence.preset,
+  const [alertPreset, setAlertPreset] = useState<AlertPreset>(() =>
+    inferAlertPreset(task?.dueAt ?? null, task?.remindAt ?? null),
   );
-  const [customUnit, setCustomUnit] = useState<RecurrenceUnit>(initialRecurrence.unit);
-  const [customInterval, setCustomInterval] = useState(initialRecurrence.interval);
-  const [activePicker, setActivePicker] = useState<ActivePicker>(null);
+  const [recurrenceUnit, setRecurrenceUnit] = useState<RecurrenceUnit | null>(
+    task?.recurrenceUnit ?? null,
+  );
+  const [recurrenceInterval, setRecurrenceInterval] = useState<number | null>(() =>
+    task?.recurrenceUnit && task.recurrenceInterval
+      ? clampRecurrenceInterval(task.recurrenceInterval)
+      : null,
+  );
   const [validationError, setValidationError] = useState<string | null>(null);
 
   const dateLabels = {
@@ -159,91 +126,84 @@ function TaskEditorForm({
     yesterday: text.tasksDateYesterday,
   };
 
-  const resolvedRecurrence: { unit: RecurrenceUnit | null; interval: number | null } =
-    recurrencePreset === 'weekly'
-      ? { unit: 'week', interval: 1 }
-      : recurrencePreset === 'monthly'
-        ? { unit: 'month', interval: 1 }
-        : recurrencePreset === 'quarterly'
-          ? { unit: 'month', interval: 3 }
-          : recurrencePreset === 'custom'
-            ? { unit: customUnit, interval: customInterval }
-            : { unit: null, interval: null };
+  const recurrenceSummary = formatRecurrenceLabel(recurrenceUnit, recurrenceInterval, language);
+  const dueSummary = dueAt
+    ? formatTaskDateTime(dueAt, language, dateLabels, { includeTime: true })
+    : '';
+  const customRemindSummary = remindAt
+    ? formatTaskDateTime(remindAt, language, dateLabels, { includeTime: true })
+    : '';
 
-  const selectRecurrencePreset = (preset: RecurrencePreset) => {
-    setRecurrencePreset(preset);
-    if (preset === 'custom' && customInterval === 1) {
-      setCustomInterval(2);
-    }
-    if (preset !== 'none' && !dueAt) {
-      setDueAt(defaultDueAtIso());
+  const alertSummary =
+    alertPreset === 'at_due'
+      ? text.taskAlertAtDue
+      : alertPreset === '15m_before'
+        ? text.taskAlert15MinBefore
+        : alertPreset === '1h_before'
+          ? text.taskAlert1HourBefore
+          : alertPreset === 'day_before_9am'
+            ? text.taskAlertDayBefore9Am
+            : alertPreset === '1d_before'
+              ? text.taskAlert1DayBefore
+              : alertPreset === 'custom' && customRemindSummary
+                ? customRemindSummary
+                : text.taskAlertNone;
+
+  const handleClearDue = () => {
+    setDueAt(null);
+    setRecurrenceUnit(null);
+    setRecurrenceInterval(null);
+    if (alertPreset !== 'custom' && alertPreset !== 'none') {
+      setRemindAt(null);
+      setAlertPreset('none');
     }
   };
 
-  const applyDueTodayPreset = () => {
-    setDueAt(defaultDueAtIso());
+  const handleClearAlert = () => {
+    setRemindAt(null);
+    setAlertPreset('none');
   };
 
-  const applyDueTomorrowPreset = () => {
-    const now = new Date();
-    setDueAt(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 18, 0, 0, 0).toISOString());
+  const handleDueConfirm = (result: SchedulePickerResult) => {
+    const hadDue = dueAt !== null;
+    setDueAt(result.dateTimeIso);
+    setRecurrenceUnit(result.recurrenceUnit);
+    setRecurrenceInterval(result.recurrenceInterval);
+
+    if (!hadDue && alertPreset === 'none') {
+      setAlertPreset('at_due');
+      setRemindAt(result.dateTimeIso);
+    } else if (alertPreset !== 'custom' && alertPreset !== 'none') {
+      setRemindAt(computeAlertTimestamp(result.dateTimeIso, alertPreset));
+    }
+
+    setActiveSheet(null);
   };
 
-  const applyReminderAtDuePreset = () => {
-    const targetDue = dueAt ?? defaultDueAtIso();
-    if (!dueAt) {
-      setDueAt(targetDue);
+  const handleSelectAlertOption = (preset: AlertPreset) => {
+    if (preset === 'none') {
+      setAlertPreset('none');
+      setRemindAt(null);
+      setActiveSheet(null);
+      return;
     }
-    setRemindAt(targetDue);
+
+    if (preset === 'custom') {
+      setActiveSheet('alertCustom');
+      return;
+    }
+
+    if (dueAt) {
+      setAlertPreset(preset);
+      setRemindAt(computeAlertTimestamp(dueAt, preset));
+      setActiveSheet(null);
+    }
   };
 
-  const applyReminderHourBeforePreset = () => {
-    const targetDue = dueAt ?? defaultDueAtIso();
-    if (!dueAt) {
-      setDueAt(targetDue);
-    }
-    const ms = Date.parse(targetDue);
-    setRemindAt(new Date(ms - 60 * 60 * 1000).toISOString());
-  };
-
-  const applyReminderTomorrowMorningPreset = () => {
-    const now = new Date();
-    setRemindAt(
-      new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 9, 0, 0, 0).toISOString(),
-    );
-  };
-
-  const getPickerValue = (): Date => {
-    if (activePicker === 'dueDate' || activePicker === 'dueTime') {
-      if (dueAt && Number.isFinite(Date.parse(dueAt))) {
-        return new Date(dueAt);
-      }
-      return new Date(defaultDueAtIso());
-    }
-    if (remindAt && Number.isFinite(Date.parse(remindAt))) {
-      return new Date(remindAt);
-    }
-    if (dueAt && Number.isFinite(Date.parse(dueAt))) {
-      return new Date(dueAt);
-    }
-    const now = new Date();
-    return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 9, 0, 0, 0);
-  };
-
-  const handlePickerValueChange = (_event: DateTimePickerChangeEvent, selectedDate: Date) => {
-    const currentPicker = activePicker;
-    if (Platform.OS === 'android') {
-      setActivePicker(null);
-    }
-    if (currentPicker === 'dueDate') {
-      setDueAt((prev) => mergeDatePart(prev, selectedDate, 18));
-    } else if (currentPicker === 'dueTime') {
-      setDueAt((prev) => mergeTimePart(prev, selectedDate, null));
-    } else if (currentPicker === 'remindDate') {
-      setRemindAt((prev) => mergeDatePart(prev, selectedDate, 9));
-    } else if (currentPicker === 'remindTime') {
-      setRemindAt((prev) => mergeTimePart(prev, selectedDate, dueAt));
-    }
+  const handleAlertCustomConfirm = (result: SchedulePickerResult) => {
+    setRemindAt(result.dateTimeIso);
+    setAlertPreset(inferAlertPreset(dueAt, result.dateTimeIso));
+    setActiveSheet(null);
   };
 
   const handleSubmit = async () => {
@@ -263,16 +223,11 @@ function TaskEditorForm({
       notes: notes.trim() || null,
       dueAt,
       remindAt,
-      recurrenceUnit: resolvedRecurrence.unit,
-      recurrenceInterval: resolvedRecurrence.interval,
+      recurrenceUnit,
+      recurrenceInterval,
     });
   };
 
-  const recurrenceSummary = formatRecurrenceLabel(
-    resolvedRecurrence.unit,
-    resolvedRecurrence.interval,
-    language,
-  );
   const createdMeta = task
     ? formatCreatedMeta(task.createdBy, task.createdAt, language, {
         today: text.tasksDateToday,
@@ -281,6 +236,21 @@ function TaskEditorForm({
         addedPrefix: text.createdAddedPrefix,
       })
     : '';
+
+  const alertOptions: { preset: AlertPreset; label: string }[] = dueAt
+    ? [
+        { preset: 'at_due', label: text.taskAlertAtDue },
+        { preset: '15m_before', label: text.taskAlert15MinBefore },
+        { preset: '1h_before', label: text.taskAlert1HourBefore },
+        { preset: 'day_before_9am', label: text.taskAlertDayBefore9Am },
+        { preset: '1d_before', label: text.taskAlert1DayBefore },
+        { preset: 'custom', label: text.taskAlertCustom },
+        { preset: 'none', label: text.taskAlertNone },
+      ]
+    : [
+        { preset: 'custom', label: text.taskAlertCustom },
+        { preset: 'none', label: text.taskAlertNone },
+      ];
 
   return (
     <SafeAreaView
@@ -329,6 +299,7 @@ function TaskEditorForm({
           {createdMeta ? (
             <Text style={[styles.createdMetaText, { color: theme.textMuted }]}>{createdMeta}</Text>
           ) : null}
+
           <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
             <Text style={[styles.label, { color: theme.text }]}>{text.taskTitleLabel}</Text>
             <TextInput
@@ -379,119 +350,102 @@ function TaskEditorForm({
           </View>
 
           <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-            <View style={styles.sectionHeaderRow}>
-              <Text style={[styles.label, { color: theme.text }]}>{text.taskDueDateLabel}</Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setActiveSheet('due')}
+              style={({ pressed }) => [styles.scheduleRow, pressed && styles.pressed]}>
+              <SymbolView
+                name={{ ios: 'calendar', android: 'calendar_today', web: 'calendar_today' }}
+                size={20}
+                tintColor={dueAt ? theme.primary : theme.textSecondary}
+              />
+              <View style={styles.scheduleRowCopy}>
+                <Text
+                  style={[
+                    styles.scheduleRowTitle,
+                    { color: dueAt ? theme.primary : theme.textSecondary },
+                  ]}>
+                  {dueAt ? dueSummary : text.taskAddDateTime}
+                </Text>
+                {recurrenceSummary ? (
+                  <View style={styles.repeatInlineBadge}>
+                    <SymbolView
+                      name={{ ios: 'repeat', android: 'repeat', web: 'repeat' }}
+                      size={13}
+                      tintColor={theme.accent}
+                    />
+                    <Text style={[styles.repeatInlineText, { color: theme.accent }]}>
+                      {recurrenceSummary}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
               {dueAt ? (
-                <Pressable onPress={() => setDueAt(null)} style={styles.clearLink}>
-                  <Text style={[styles.clearLinkText, { color: theme.accent }]}>
-                    {text.taskDueClearButton}
-                  </Text>
+                <Pressable
+                  accessibilityLabel={text.taskClearAccessibility}
+                  accessibilityRole="button"
+                  hitSlop={10}
+                  onPress={handleClearDue}
+                  style={styles.clearIconButton}>
+                  <SymbolView
+                    name={{ ios: 'xmark', android: 'close', web: 'close' }}
+                    size={16}
+                    tintColor={theme.textMuted}
+                  />
                 </Pressable>
               ) : null}
-            </View>
+            </Pressable>
 
-            {dueAt ? (
-              <Text style={[styles.selectedValue, { color: theme.primary }]}>
-                {formatTaskDateTime(dueAt, language, dateLabels, { includeTime: true })}
-              </Text>
-            ) : (
-              <Text style={[styles.emptyValue, { color: theme.textMuted }]}>
-                {text.taskDueClearButton}
-              </Text>
-            )}
+            <View style={[styles.rowDivider, { backgroundColor: theme.border }]} />
 
-            <View style={styles.chipRow}>
-              <ChoiceChip
-                label={text.taskDueTodayPreset}
-                selected={false}
-                onPress={applyDueTodayPreset}
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setActiveSheet('alertOptions')}
+              style={({ pressed }) => [styles.scheduleRow, pressed && styles.pressed]}>
+              <SymbolView
+                name={{ ios: 'bell', android: 'notifications', web: 'notifications' }}
+                size={20}
+                tintColor={remindAt ? theme.primary : theme.textSecondary}
               />
-              <ChoiceChip
-                label={text.taskDueTomorrowPreset}
-                selected={false}
-                onPress={applyDueTomorrowPreset}
-              />
-              {Platform.OS !== 'web' ? (
-                <>
-                  <ChoiceChip
-                    label={text.taskPickDateButton}
-                    selected={activePicker === 'dueDate'}
-                    onPress={() => setActivePicker('dueDate')}
-                  />
-                  <ChoiceChip
-                    label={text.taskPickTimeButton}
-                    selected={activePicker === 'dueTime'}
-                    onPress={() => setActivePicker('dueTime')}
-                  />
-                </>
-              ) : null}
-            </View>
-          </View>
-
-          <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-            <View style={styles.sectionHeaderRow}>
-              <Text style={[styles.label, { color: theme.text }]}>{text.taskReminderLabel}</Text>
+              <View style={styles.scheduleRowCopy}>
+                <Text style={[styles.scheduleRowCaption, { color: theme.textMuted }]}>
+                  {text.taskAlertLabel}
+                </Text>
+                <Text
+                  style={[
+                    styles.scheduleRowTitle,
+                    { color: remindAt ? theme.text : theme.textSecondary },
+                  ]}>
+                  {alertSummary}
+                </Text>
+              </View>
               {remindAt ? (
-                <Pressable onPress={() => setRemindAt(null)} style={styles.clearLink}>
-                  <Text style={[styles.clearLinkText, { color: theme.accent }]}>
-                    {text.taskReminderOffPreset}
-                  </Text>
+                <Pressable
+                  accessibilityLabel={text.taskClearAccessibility}
+                  accessibilityRole="button"
+                  hitSlop={10}
+                  onPress={handleClearAlert}
+                  style={styles.clearIconButton}>
+                  <SymbolView
+                    name={{ ios: 'xmark', android: 'close', web: 'close' }}
+                    size={16}
+                    tintColor={theme.textMuted}
+                  />
                 </Pressable>
-              ) : null}
-            </View>
-
-            {remindAt ? (
-              <Text style={[styles.selectedValue, { color: theme.primary }]}>
-                {formatTaskDateTime(remindAt, language, dateLabels, { includeTime: true })}
-              </Text>
-            ) : (
-              <Text style={[styles.emptyValue, { color: theme.textMuted }]}>
-                {text.taskReminderOffPreset}
-              </Text>
-            )}
-
-            <View style={styles.chipRow}>
-              <ChoiceChip
-                label={text.taskReminderOffPreset}
-                selected={!remindAt}
-                onPress={() => setRemindAt(null)}
-              />
-              <ChoiceChip
-                label={text.taskReminderAtDuePreset}
-                selected={false}
-                onPress={applyReminderAtDuePreset}
-              />
-              <ChoiceChip
-                label={text.taskReminderHourBeforePreset}
-                selected={false}
-                onPress={applyReminderHourBeforePreset}
-              />
-              <ChoiceChip
-                label={text.taskReminderTomorrowMorningPreset}
-                selected={false}
-                onPress={applyReminderTomorrowMorningPreset}
-              />
-              {Platform.OS !== 'web' ? (
-                <>
-                  <ChoiceChip
-                    label={text.taskPickDateButton}
-                    selected={activePicker === 'remindDate'}
-                    onPress={() => setActivePicker('remindDate')}
-                  />
-                  <ChoiceChip
-                    label={text.taskPickTimeButton}
-                    selected={activePicker === 'remindTime'}
-                    onPress={() => setActivePicker('remindTime')}
-                  />
-                </>
-              ) : null}
-            </View>
+              ) : (
+                <SymbolView
+                  name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+                  size={16}
+                  tintColor={theme.textMuted}
+                />
+              )}
+            </Pressable>
 
             {remindAt ? (
               <View style={[styles.noteBox, { backgroundColor: theme.backgroundSelected }]}>
                 <SymbolView
                   name={{ ios: 'bell', android: 'notifications', web: 'notifications' }}
-                  size={16}
+                  size={15}
                   tintColor={theme.primary}
                 />
                 <Text style={[styles.noteText, { color: theme.textSecondary }]}>
@@ -499,104 +453,12 @@ function TaskEditorForm({
                 </Text>
               </View>
             ) : null}
-          </View>
 
-          <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-            <View style={styles.sectionHeaderRow}>
-              <Text style={[styles.label, { color: theme.text }]}>
-                {text.taskRecurrenceLabel}
-              </Text>
-              {recurrenceSummary ? (
-                <Text style={[styles.recurrenceBadgeText, { color: theme.primary }]}>
-                  {recurrenceSummary}
-                </Text>
-              ) : null}
-            </View>
-
-            <View style={styles.chipRow}>
-              <ChoiceChip
-                label={text.taskRecurrenceOneTime}
-                selected={recurrencePreset === 'none'}
-                onPress={() => selectRecurrencePreset('none')}
-              />
-              <ChoiceChip
-                label={text.taskRecurrenceWeekly}
-                selected={recurrencePreset === 'weekly'}
-                onPress={() => selectRecurrencePreset('weekly')}
-              />
-              <ChoiceChip
-                label={text.taskRecurrenceMonthly}
-                selected={recurrencePreset === 'monthly'}
-                onPress={() => selectRecurrencePreset('monthly')}
-              />
-              <ChoiceChip
-                label={text.taskRecurrenceEveryThreeMonths}
-                selected={recurrencePreset === 'quarterly'}
-                onPress={() => selectRecurrencePreset('quarterly')}
-              />
-              <ChoiceChip
-                label={text.taskRecurrenceCustom}
-                selected={recurrencePreset === 'custom'}
-                onPress={() => selectRecurrencePreset('custom')}
-              />
-            </View>
-
-            {recurrencePreset === 'custom' ? (
-              <View style={[styles.customRecurrenceBox, { borderColor: theme.border }]}>
-                <Text style={[styles.customPrefix, { color: theme.textSecondary }]}>
-                  {text.taskRecurrenceEveryPrefix}
-                </Text>
-                <View style={styles.stepper}>
-                  <Pressable
-                    accessibilityRole="button"
-                    disabled={customInterval <= MIN_RECURRENCE_INTERVAL}
-                    onPress={() =>
-                      setCustomInterval((prev) => clampRecurrenceInterval(prev - 1))
-                    }
-                    style={[
-                      styles.stepperButton,
-                      { backgroundColor: theme.background, borderColor: theme.border },
-                      customInterval <= MIN_RECURRENCE_INTERVAL && styles.disabled,
-                    ]}>
-                    <Text style={[styles.stepperText, { color: theme.text }]}>−</Text>
-                  </Pressable>
-                  <Text style={[styles.stepperValue, { color: theme.text }]}>
-                    {customInterval}
-                  </Text>
-                  <Pressable
-                    accessibilityRole="button"
-                    disabled={customInterval >= MAX_RECURRENCE_INTERVAL}
-                    onPress={() =>
-                      setCustomInterval((prev) => clampRecurrenceInterval(prev + 1))
-                    }
-                    style={[
-                      styles.stepperButton,
-                      { backgroundColor: theme.background, borderColor: theme.border },
-                      customInterval >= MAX_RECURRENCE_INTERVAL && styles.disabled,
-                    ]}>
-                    <Text style={[styles.stepperText, { color: theme.text }]}>+</Text>
-                  </Pressable>
-                </View>
-                <View style={styles.unitToggle}>
-                  <ChoiceChip
-                    label={text.taskRecurrenceWeeksUnit}
-                    selected={customUnit === 'week'}
-                    onPress={() => setCustomUnit('week')}
-                  />
-                  <ChoiceChip
-                    label={text.taskRecurrenceMonthsUnit}
-                    selected={customUnit === 'month'}
-                    onPress={() => setCustomUnit('month')}
-                  />
-                </View>
-              </View>
-            ) : null}
-
-            {recurrencePreset !== 'none' ? (
+            {recurrenceUnit ? (
               <View style={[styles.noteBox, { backgroundColor: theme.backgroundSelected }]}>
                 <SymbolView
                   name={{ ios: 'repeat', android: 'repeat', web: 'repeat' }}
-                  size={16}
+                  size={15}
                   tintColor={theme.primary}
                 />
                 <Text style={[styles.noteText, { color: theme.textSecondary }]}>
@@ -605,35 +467,6 @@ function TaskEditorForm({
               </View>
             ) : null}
           </View>
-
-          {Platform.OS === 'ios' && activePicker ? (
-            <View
-              style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-              <View style={styles.sectionHeaderRow}>
-                <Text style={[styles.label, { color: theme.text }]}>
-                  {activePicker === 'dueTime' || activePicker === 'remindTime'
-                    ? text.taskDueTimeLabel
-                    : text.taskDueDateLabel}
-                </Text>
-                <Pressable onPress={() => setActivePicker(null)} style={styles.clearLink}>
-                  <Text style={[styles.clearLinkText, { color: theme.primary }]}>
-                    {text.taskDoneButton}
-                  </Text>
-                </Pressable>
-              </View>
-              <DateTimePicker
-                accentColor={theme.primary}
-                display="inline"
-                locale={language === 'sr' ? 'sr-Latn-RS' : 'en-US'}
-                mode={
-                  activePicker === 'dueTime' || activePicker === 'remindTime' ? 'time' : 'date'
-                }
-                onValueChange={handlePickerValueChange}
-                themeVariant={colorScheme === 'dark' ? 'dark' : 'light'}
-                value={getPickerValue()}
-              />
-            </View>
-          ) : null}
 
           {task && onDelete ? (
             <Pressable
@@ -654,52 +487,88 @@ function TaskEditorForm({
         </ScrollView>
       </KeyboardAvoidingView>
 
-      {Platform.OS === 'android' && activePicker ? (
-        <DateTimePicker
-          accentColor={theme.primary}
-          is24Hour
-          mode={activePicker === 'dueTime' || activePicker === 'remindTime' ? 'time' : 'date'}
-          negativeButton={{ label: text.taskCancelButton }}
-          onDismiss={() => setActivePicker(null)}
-          onValueChange={handlePickerValueChange}
-          positiveButton={{ label: text.taskDoneButton }}
-          presentation="dialog"
-          themeVariant={colorScheme === 'dark' ? 'dark' : 'light'}
-          value={getPickerValue()}
-        />
+      <SchedulePickerSheet
+        initialIso={dueAt}
+        initialRecurrenceInterval={recurrenceInterval}
+        initialRecurrenceUnit={recurrenceUnit}
+        mode="due"
+        onCancel={() => setActiveSheet(null)}
+        onConfirm={handleDueConfirm}
+        visible={activeSheet === 'due'}
+      />
+
+      <SchedulePickerSheet
+        initialIso={remindAt ?? dueAt}
+        mode="alert"
+        onCancel={() => setActiveSheet(null)}
+        onConfirm={handleAlertCustomConfirm}
+        visible={activeSheet === 'alertCustom'}
+      />
+
+      {activeSheet === 'alertOptions' ? (
+        <View style={styles.alertOverlay}>
+          <Pressable
+            accessibilityLabel={text.taskCancelButton}
+            onPress={() => setActiveSheet(null)}
+            style={styles.alertBackdrop}
+          />
+          <View
+            style={[
+              styles.alertSheet,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}>
+            <View style={[styles.alertHeader, { borderBottomColor: theme.border }]}>
+              <Text style={[styles.alertTitle, { color: theme.text }]}>
+                {text.taskAlertLabel}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setActiveSheet(null)}
+                style={({ pressed }) => [styles.alertCloseBtn, pressed && styles.pressed]}>
+                <Text style={[styles.alertCloseText, { color: theme.textSecondary }]}>
+                  {text.taskCancelButton}
+                </Text>
+              </Pressable>
+            </View>
+            <ScrollView bounces={false} style={styles.alertList}>
+              {alertOptions.map((option) => {
+                const selected = alertPreset === option.preset;
+                return (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    key={option.preset}
+                    onPress={() => handleSelectAlertOption(option.preset)}
+                    style={({ pressed }) => [
+                      styles.alertOptionRow,
+                      { borderBottomColor: theme.border },
+                      pressed && styles.pressed,
+                    ]}>
+                    <Text
+                      style={[
+                        styles.alertOptionText,
+                        {
+                          color: selected ? theme.primary : theme.text,
+                          fontWeight: selected ? '700' : '500',
+                        },
+                      ]}>
+                      {option.label}
+                    </Text>
+                    {selected ? (
+                      <SymbolView
+                        name={{ ios: 'checkmark', android: 'check', web: 'check' }}
+                        size={17}
+                        tintColor={theme.primary}
+                      />
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        </View>
       ) : null}
     </SafeAreaView>
-  );
-}
-
-function ChoiceChip({
-  label,
-  selected,
-  onPress,
-}: {
-  label: string;
-  selected: boolean;
-  onPress: () => void;
-}) {
-  const theme = useTheme();
-
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.chip,
-        {
-          backgroundColor: selected ? theme.backgroundSelected : theme.background,
-          borderColor: selected ? theme.primary : theme.border,
-        },
-        pressed && styles.pressed,
-      ]}>
-      <Text style={[styles.chipText, { color: selected ? theme.primary : theme.textSecondary }]}>
-        {label}
-      </Text>
-    </Pressable>
   );
 }
 
@@ -735,6 +604,7 @@ const styles = StyleSheet.create({
     paddingBottom: 42,
     gap: 14,
   },
+  createdMetaText: { fontSize: 12, fontWeight: '600', paddingHorizontal: 4 },
   card: {
     borderWidth: 1,
     borderRadius: 20,
@@ -760,56 +630,28 @@ const styles = StyleSheet.create({
     lineHeight: 21,
   },
   errorText: { fontSize: 12, fontWeight: '600' },
-  sectionHeaderRow: {
+  scheduleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
+    gap: 12,
+    minHeight: 44,
+    paddingVertical: 2,
   },
-  clearLink: { paddingVertical: 2, paddingHorizontal: 4 },
-  clearLinkText: { fontSize: 13, fontWeight: '700' },
-  selectedValue: { fontSize: 15, fontWeight: '600' },
-  emptyValue: { fontSize: 14 },
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: {
-    minHeight: 36,
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  chipText: { fontSize: 13, fontWeight: '600' },
-  recurrenceBadgeText: { fontSize: 13, fontWeight: '700' },
-  customRecurrenceBox: {
-    borderTopWidth: 1,
-    paddingTop: 12,
-    marginTop: 4,
-    gap: 10,
-  },
-  customPrefix: { fontSize: 13, fontWeight: '600' },
-  stepper: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  stepperButton: {
-    width: 40,
-    height: 40,
-    borderWidth: 1,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepperText: { fontSize: 18, fontWeight: '700' },
-  stepperValue: { minWidth: 28, textAlign: 'center', fontSize: 17, fontWeight: '700' },
-  unitToggle: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  scheduleRowCopy: { flex: 1, gap: 3 },
+  scheduleRowCaption: { fontSize: 12, fontWeight: '600' },
+  scheduleRowTitle: { fontSize: 15, fontWeight: '600' },
+  repeatInlineBadge: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  repeatInlineText: { fontSize: 12, fontWeight: '600' },
+  clearIconButton: { padding: 4 },
+  rowDivider: { height: 1, marginVertical: 2 },
   noteBox: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    gap: 8,
-    borderRadius: 13,
-    padding: 11,
-    marginTop: 2,
+    gap: 9,
+    borderRadius: 14,
+    padding: 12,
   },
-  noteText: { flex: 1, fontSize: 12, lineHeight: 17 },
-  createdMetaText: { fontSize: 12, lineHeight: 16, paddingHorizontal: 4 },
+  noteText: { flex: 1, fontSize: 12, lineHeight: 18 },
   deleteButton: {
     minHeight: 48,
     borderWidth: 1,
@@ -819,6 +661,46 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   deleteButtonText: { fontSize: 15, fontWeight: '700' },
+  alertOverlay: {
+    ...StyleSheet.absoluteFill,
+    zIndex: 20,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  alertBackdrop: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+  },
+  alertSheet: {
+    width: '100%',
+    maxWidth: 380,
+    maxHeight: '80%',
+    borderRadius: 24,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  alertHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+  },
+  alertTitle: { fontSize: 16, fontWeight: '700' },
+  alertCloseBtn: { paddingVertical: 2, paddingHorizontal: 4 },
+  alertCloseText: { fontSize: 14, fontWeight: '600' },
+  alertList: { paddingHorizontal: 6 },
+  alertOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  alertOptionText: { fontSize: 15 },
   disabled: { opacity: 0.45 },
-  pressed: { opacity: 0.75 },
+  pressed: { opacity: 0.72 },
 });

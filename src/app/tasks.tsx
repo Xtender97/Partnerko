@@ -44,6 +44,7 @@ import {
   type TaskItem,
 } from '@/storage/database';
 import { formatCreatedMeta } from '@/utils/author';
+import { isSameInstant } from '@/utils/task-schedule';
 import {
   formatRecurrenceLabel,
   formatTaskDateTime,
@@ -762,12 +763,14 @@ function TaskCard({
     task.recurrenceInterval,
     language,
   );
+  const alertMatchesDue = isSameInstant(task.dueAt, task.remindAt);
   const dueLabel = task.dueAt
     ? formatTaskDateTime(task.dueAt, language, dateLabels, { includeTime: true })
     : '';
-  const remindLabel = task.remindAt
-    ? formatTaskDateTime(task.remindAt, language, dateLabels, { includeTime: true })
-    : '';
+  const remindLabel =
+    task.remindAt && !alertMatchesDue
+      ? formatTaskDateTime(task.remindAt, language, dateLabels, { includeTime: true })
+      : '';
   const createdMeta = formatCreatedMeta(task.createdBy, task.createdAt, language, {
     ...dateLabels,
     addedPrefix: text.createdAddedPrefix,
@@ -832,6 +835,13 @@ function TaskCard({
                   size={12}
                   tintColor={overdue ? theme.error : theme.primary}
                 />
+                {alertMatchesDue ? (
+                  <SymbolView
+                    name={{ ios: 'bell', android: 'notifications', web: 'notifications' }}
+                    size={11}
+                    tintColor={overdue ? theme.error : theme.primary}
+                  />
+                ) : null}
                 <Text style={[styles.metaPillText, { color: overdue ? theme.error : theme.primary }]}>
                   {overdue ? `${text.tasksOverdueLabel} · ${dueLabel}` : dueLabel}
                 </Text>

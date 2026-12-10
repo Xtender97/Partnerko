@@ -166,6 +166,22 @@ export interface Translation {
   taskCancelButton: string;
   taskDeleteButton: string;
   taskDoneButton: string;
+  taskAddDateTime: string;
+  taskScheduleSheetTitle: string;
+  taskAlertSheetTitle: string;
+  taskSetTimeLabel: string;
+  taskRepeatNoneLabel: string;
+  taskAlertLabel: string;
+  taskAlertAtDue: string;
+  taskAlert15MinBefore: string;
+  taskAlert1HourBefore: string;
+  taskAlertDayBefore9Am: string;
+  taskAlert1DayBefore: string;
+  taskAlertCustom: string;
+  taskAlertNone: string;
+  taskClearAccessibility: string;
+  taskPrevMonthAccessibility: string;
+  taskNextMonthAccessibility: string;
   spendingHeroTitle: string;
   spendingHeroSubtitle: string;
   spendingScanReceiptButton: string;
@@ -448,6 +464,22 @@ export const translations: Record<Language, Translation> = {
     taskCancelButton: 'Otkaži',
     taskDeleteButton: 'Obriši zadatak',
     taskDoneButton: 'Gotovo',
+    taskAddDateTime: 'Dodaj datum i vreme',
+    taskScheduleSheetTitle: 'Datum i vreme',
+    taskAlertSheetTitle: 'Vreme podsetnika',
+    taskSetTimeLabel: 'Podesi vreme',
+    taskRepeatNoneLabel: 'Ne ponavlja se',
+    taskAlertLabel: 'Podsetnik',
+    taskAlertAtDue: 'U vreme zadatka',
+    taskAlert15MinBefore: '15 min pre',
+    taskAlert1HourBefore: '1 sat pre',
+    taskAlertDayBefore9Am: 'Dan ranije u 09:00',
+    taskAlert1DayBefore: '1 dan pre',
+    taskAlertCustom: 'Izaberi datum i vreme…',
+    taskAlertNone: 'Bez podsetnika',
+    taskClearAccessibility: 'Ukloni',
+    taskPrevMonthAccessibility: 'Prethodni mesec',
+    taskNextMonthAccessibility: 'Sledeći mesec',
     spendingHeroTitle: 'Zajednički troškovi',
     spendingHeroSubtitle: 'Praćenje potrošnje, mesečnih budžeta i fiskalnih računa.',
     spendingScanReceiptButton: 'Skeniraj račun',
@@ -731,6 +763,22 @@ export const translations: Record<Language, Translation> = {
     taskCancelButton: 'Cancel',
     taskDeleteButton: 'Delete task',
     taskDoneButton: 'Done',
+    taskAddDateTime: 'Add date/time',
+    taskScheduleSheetTitle: 'Date & time',
+    taskAlertSheetTitle: 'Alert date & time',
+    taskSetTimeLabel: 'Set time',
+    taskRepeatNoneLabel: 'Does not repeat',
+    taskAlertLabel: 'Alert',
+    taskAlertAtDue: 'At task time',
+    taskAlert15MinBefore: '15 minutes before',
+    taskAlert1HourBefore: '1 hour before',
+    taskAlertDayBefore9Am: 'Day before at 09:00',
+    taskAlert1DayBefore: '1 day before',
+    taskAlertCustom: 'Custom date & time…',
+    taskAlertNone: 'No alert',
+    taskClearAccessibility: 'Clear',
+    taskPrevMonthAccessibility: 'Previous month',
+    taskNextMonthAccessibility: 'Next month',
     spendingHeroTitle: 'Shared spending',
     spendingHeroSubtitle: 'Track household expenses, monthly budgets, and fiscal receipts.',
     spendingScanReceiptButton: 'Scan receipt',
