@@ -14,7 +14,7 @@ import {
 
 import { useTheme } from '@/hooks/use-theme';
 import { useAppPreferences } from '@/providers/app-preferences-provider';
-import { syncShoppingList } from '@/services/google-drive';
+import { useSync } from '@/providers/sync-provider';
 import {
   getAndroidExactTimingStatus,
   getNotificationStatus,
@@ -26,7 +26,7 @@ import {
   type AndroidExactTimingStatus,
   type NotificationPermissionState,
 } from '@/services/notifications';
-import { getDriveConnection, getOrCreateDeviceId, getTasks } from '@/storage/database';
+import { getDriveConnection, getTasks } from '@/storage/database';
 
 /**
  * Displays push notification permission status and controls in Settings.
@@ -35,6 +35,7 @@ export function NotificationsCard() {
   const db = useSQLiteContext();
   const theme = useTheme();
   const { language, text } = useAppPreferences();
+  const { triggerManualSync } = useSync();
   const [status, setStatus] = useState<NotificationPermissionState>('undetermined');
   const [canAskAgain, setCanAskAgain] = useState(true);
   const [androidTiming, setAndroidTiming] = useState<AndroidExactTimingStatus>({
@@ -92,7 +93,10 @@ export function NotificationsCard() {
     setIsLoading(true);
     setErrorMessage(null);
     try {
-      const result = await registerForPushNotificationsAsync({ requestPermission: true });
+      const result = await registerForPushNotificationsAsync({
+        requestPermission: true,
+        forceRefresh: true,
+      });
       setStatus(result.status);
       setCanAskAgain(result.canAskAgain);
 
@@ -109,14 +113,7 @@ export function NotificationsCard() {
       if (result.token) {
         const connection = await getDriveConnection(db);
         if (connection) {
-          const deviceId = await getOrCreateDeviceId(db);
-          await syncShoppingList(db, {
-            localDevice: {
-              deviceId,
-              pushToken: result.token,
-              language,
-            },
-          });
+          await triggerManualSync();
         }
       }
     } catch (error) {

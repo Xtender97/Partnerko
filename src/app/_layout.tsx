@@ -4,6 +4,7 @@ import { useColorScheme } from 'react-native';
 
 import AppTabs from '@/components/app-tabs';
 import { AppPreferencesProvider } from '@/providers/app-preferences-provider';
+import { SyncProvider } from '@/providers/sync-provider';
 import { configureNotificationHandler } from '@/services/notifications';
 import { initializeDatabase } from '@/storage/database';
 
@@ -15,7 +16,9 @@ export default function TabLayout() {
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
       <SQLiteProvider databaseName="partnerko.db" onInit={initializeDatabase}>
         <AppPreferencesProvider>
-          <AppTabs />
+          <SyncProvider>
+            <AppTabs />
+          </SyncProvider>
         </AppPreferencesProvider>
       </SQLiteProvider>
     </ThemeProvider>

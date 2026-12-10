@@ -56,7 +56,8 @@
     "update:production": "npx eas-cli@latest update --channel production --environment production",
     "start:dev-client": "expo start --dev-client",
     "web": "expo start --web",
-    "lint": "expo lint"
+    "lint": "expo lint",
+    "test": "node --import ./tests/register-loader.mjs --test tests/*.test.ts"
   },
   "engines": {
     "node": "^22.13.0 || ^24.3.0 || ^26.0.0 || >=27.0.0"

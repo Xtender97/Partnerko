@@ -1,7 +1,6 @@
 import * as Haptics from 'expo-haptics';
-import * as Notifications from 'expo-notifications';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Keyboard,
@@ -20,42 +19,36 @@ import { useSQLiteContext } from 'expo-sqlite';
 
 import { useTheme } from '@/hooks/use-theme';
 import { useAppPreferences } from '@/providers/app-preferences-provider';
+import { useSync } from '@/providers/sync-provider';
 import type { Language, Translation } from '@/constants/translations';
 import { formatCreatedMeta } from '@/utils/author';
 import {
   addShoppingItem,
-  getDriveConnection,
-  getOrCreateDeviceId,
   getShoppingItems,
   removeShoppingItem,
   setShoppingItemBought,
   type ShoppingItem,
 } from '@/storage/database';
-import { syncShoppingList } from '@/services/google-drive';
-import {
-  notifyPartnerDevices,
-  registerForPushNotificationsAsync,
-  type PartnerActivityEvent,
-} from '@/services/notifications';
 import { getVisibleBoughtSections } from '@/utils/shopping-list';
-
-type SyncStatus = 'checking' | 'disconnected' | 'syncing' | 'synced' | 'error';
 
 export default function ShoppingListScreen() {
   const db = useSQLiteContext();
   const theme = useTheme();
   const { language, text } = useAppPreferences();
+  const {
+    syncStatus,
+    syncError,
+    syncVersion,
+    triggerFocusSync,
+    triggerEditSync,
+    triggerManualSync,
+    enqueueNotifyEvents,
+  } = useSync();
   const [items, setItems] = useState<ShoppingItem[]>([]);
   const [itemName, setItemName] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [syncStatus, setSyncStatus] = useState<SyncStatus>('checking');
-  const [syncError, setSyncError] = useState<string | null>(null);
-  const syncInProgress = useRef(false);
-  const syncRequested = useRef(false);
-  const pendingNotifyEvents = useRef<PartnerActivityEvent[]>([]);
-  const hasAutoRequestedNotifications = useRef(false);
 
   const refreshItems = useCallback(async () => {
     try {
@@ -96,123 +89,35 @@ export default function ShoppingListScreen() {
     };
   }, [db, text.loadError]);
 
-  const syncList = useCallback(async () => {
-    if (syncInProgress.current) {
-      syncRequested.current = true;
-      return;
-    }
-
-    syncInProgress.current = true;
-    try {
-      do {
-        syncRequested.current = false;
-        setSyncStatus('syncing');
-        setSyncError(null);
-        try {
-          const deviceId = await getOrCreateDeviceId(db);
-          const shouldRequestPermission = !hasAutoRequestedNotifications.current;
-          hasAutoRequestedNotifications.current = true;
-          const pushToken = await registerForPushNotificationsAsync({
-            requestPermission: shouldRequestPermission,
-          })
-            .then((registration) => registration.token)
-            .catch(() => null);
-
-          const result = await syncShoppingList(db, {
-            localDevice: {
-              deviceId,
-              pushToken,
-              language,
-            },
-          });
-          if (!result) {
-            pendingNotifyEvents.current.length = 0;
-            setSyncStatus('disconnected');
-            return;
-          }
-
-          setItems(await getShoppingItems(db));
-          setErrorMessage(null);
-          setSyncStatus('synced');
-
-          const eventsToSend = pendingNotifyEvents.current.splice(0);
-          if (eventsToSend.length > 0 && result.partnerDevices.length > 0) {
-            void notifyPartnerDevices(result.partnerDevices, eventsToSend);
-          }
-        } catch (error) {
-          console.error('Failed to sync shopping items.', error);
-          setSyncStatus('error');
-          setSyncError(error instanceof Error ? error.message : text.syncFailed);
-        }
-      } while (syncRequested.current);
-    } finally {
-      syncInProgress.current = false;
-    }
-  }, [db, language, text.syncFailed]);
-
   useEffect(() => {
-    if (Platform.OS === 'web') {
+    if (syncVersion === 0) {
       return;
     }
 
-    const triggerSyncOnPush = () => {
-      void getDriveConnection(db)
-        .then((connection) => {
-          if (connection) {
-            void syncList();
-          }
-        })
-        .catch(() => {});
-    };
+    let active = true;
+    getShoppingItems(db)
+      .then((loadedItems) => {
+        if (active) {
+          setItems(loadedItems);
+          setErrorMessage(null);
+        }
+      })
+      .catch((error: unknown) => {
+        console.error('Failed to reload synced shopping items.', error);
+        if (active) {
+          setErrorMessage(text.loadError);
+        }
+      });
 
-    const handleNotificationResponse = (response: Notifications.NotificationResponse) => {
-      triggerSyncOnPush();
-      const data = response.notification.request.content.data;
-      if (
-        typeof data === 'object' &&
-        data !== null &&
-        (data.type === 'task_reminder' || data.type === 'task_update')
-      ) {
-        router.push('/tasks');
-      }
-    };
-
-    const receivedSub = Notifications.addNotificationReceivedListener(triggerSyncOnPush);
-    const responseSub = Notifications.addNotificationResponseReceivedListener(
-      handleNotificationResponse,
-    );
     return () => {
-      receivedSub.remove();
-      responseSub.remove();
+      active = false;
     };
-  }, [db, syncList]);
+  }, [db, syncVersion, text.loadError]);
 
   useFocusEffect(
     useCallback(() => {
-      let active = true;
-      getDriveConnection(db)
-        .then((connection) => {
-          if (!active) {
-            return;
-          }
-          if (connection) {
-            void syncList();
-          } else {
-            setSyncStatus('disconnected');
-          }
-        })
-        .catch((error: unknown) => {
-          console.error('Failed to load Google Drive connection for sync.', error);
-          if (active) {
-            setSyncStatus('error');
-            setSyncError(error instanceof Error ? error.message : text.syncFailed);
-          }
-        });
-
-      return () => {
-        active = false;
-      };
-    }, [db, syncList, text.syncFailed]),
+      void triggerFocusSync({ requestNotificationPermission: true });
+    }, [triggerFocusSync]),
   );
 
   const activeItems = useMemo(() => items.filter((item) => !item.boughtAt), [items]);
@@ -260,12 +165,12 @@ export default function ShoppingListScreen() {
     setErrorMessage(null);
     try {
       await addShoppingItem(db, name);
-      pendingNotifyEvents.current.push({ type: 'added', itemName: name });
+      enqueueNotifyEvents([{ type: 'added', itemName: name }]);
       triggerLightHaptic();
       setItemName('');
       Keyboard.dismiss();
       await refreshItems();
-      void syncList();
+      void triggerEditSync();
     } catch (error) {
       console.error('Failed to add shopping item.', error);
       setErrorMessage(text.saveError);
@@ -280,11 +185,11 @@ export default function ShoppingListScreen() {
       const nextBought = !item.boughtAt;
       await setShoppingItemBought(db, item.id, nextBought);
       if (nextBought) {
-        pendingNotifyEvents.current.push({ type: 'bought', itemName: item.name });
+        enqueueNotifyEvents([{ type: 'bought', itemName: item.name }]);
       }
       triggerLightHaptic();
       await refreshItems();
-      void syncList();
+      void triggerEditSync();
     } catch (error) {
       console.error('Failed to update shopping item.', error);
       setErrorMessage(text.saveError);
@@ -296,7 +201,7 @@ export default function ShoppingListScreen() {
     try {
       await removeShoppingItem(db, itemId);
       await refreshItems();
-      void syncList();
+      void triggerEditSync();
     } catch (error) {
       console.error('Failed to remove shopping item.', error);
       setErrorMessage(text.saveError);
@@ -380,7 +285,7 @@ export default function ShoppingListScreen() {
               onPress={() =>
                 syncStatus === 'disconnected'
                   ? router.push('/settings')
-                  : void syncList()
+                  : void triggerManualSync()
               }
               style={({ pressed }) => [
                 styles.syncAction,

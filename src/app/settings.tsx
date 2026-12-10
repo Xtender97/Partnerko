@@ -16,6 +16,7 @@ import { AppUpdatesCard } from '@/components/app-updates-card';
 import { NotificationsCard } from '@/components/notifications-card';
 import { useTheme } from '@/hooks/use-theme';
 import { useAppPreferences } from '@/providers/app-preferences-provider';
+import { useSync } from '@/providers/sync-provider';
 import type { Language } from '@/constants/translations';
 import {
   deleteDriveConnection,
@@ -41,6 +42,7 @@ export default function SettingsScreen() {
   const db = useSQLiteContext();
   const theme = useTheme();
   const { language, text, changeLanguage, hasPreferenceError } = useAppPreferences();
+  const { notifyConnectionChanged, triggerEditSync } = useSync();
   const [isSavingLanguage, setIsSavingLanguage] = useState(false);
   const [driveConnection, setDriveConnection] = useState<DriveConnection | null>(null);
   const [partnerEmail, setPartnerEmail] = useState('');
@@ -87,6 +89,9 @@ export default function SettingsScreen() {
       void getTasks(db)
         .then((tasks) => reconcileTaskReminders(tasks, nextLanguage))
         .catch(() => {});
+      if (driveConnection) {
+        void triggerEditSync();
+      }
     } finally {
       setIsSavingLanguage(false);
     }
@@ -141,6 +146,7 @@ export default function SettingsScreen() {
     runDriveAction('create', async () => {
       const connection = await createSharedShoppingList();
       await saveDriveConnection(db, connection);
+      notifyConnectionChanged(true);
       setDriveConnection(connection);
       setDriveMessage(text.driveCreatedMessage);
     });
@@ -152,6 +158,7 @@ export default function SettingsScreen() {
           ? await joinSharedShoppingListFromDrivePicker()
           : await joinSharedShoppingList(sharedFileInput);
       await saveDriveConnection(db, connection);
+      notifyConnectionChanged(true);
       setDriveConnection(connection);
       setSharedFileInput('');
       setDriveMessage(text.driveJoinedMessage);
@@ -171,6 +178,7 @@ export default function SettingsScreen() {
     runDriveAction('disconnect', async () => {
       await signOutFromGoogleDrive();
       await deleteDriveConnection(db);
+      notifyConnectionChanged(false);
       setDriveConnection(null);
       setPartnerEmail('');
       setDriveMessage(text.driveDisconnectedMessage);

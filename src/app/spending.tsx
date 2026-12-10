@@ -1,9 +1,8 @@
 import * as Haptics from 'expo-haptics';
-import * as Notifications from 'expo-notifications';
 import { router, useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Platform,
@@ -20,17 +19,14 @@ import { ExpenseEditorModal } from '@/components/expense-editor-modal';
 import { ReceiptScannerModal } from '@/components/receipt-scanner-modal';
 import { useTheme } from '@/hooks/use-theme';
 import { useAppPreferences } from '@/providers/app-preferences-provider';
-import { syncShoppingList } from '@/services/google-drive';
-import { registerForPushNotificationsAsync } from '@/services/notifications';
+import { useSync } from '@/providers/sync-provider';
 import {
   createExpense,
   createExpenseCategory,
   createExpensesBatch,
-  getDriveConnection,
   getExpenseCategories,
   getExpenses,
   getMonthlyBudgets,
-  getOrCreateDeviceId,
   removeExpense,
   saveMonthlyBudgetsForMonth,
   updateExpense,
@@ -53,12 +49,18 @@ import {
   shiftMonthKey,
 } from '@/utils/spending';
 
-type SyncStatus = 'checking' | 'disconnected' | 'syncing' | 'synced' | 'error';
-
 export default function SpendingScreen() {
   const db = useSQLiteContext();
   const theme = useTheme();
   const { language, text } = useAppPreferences();
+  const {
+    syncStatus,
+    syncError,
+    syncVersion,
+    triggerFocusSync,
+    triggerEditSync,
+    triggerManualSync,
+  } = useSync();
 
   const [selectedMonth, setSelectedMonth] = useState(() => getMonthKey(new Date()));
   const [expenses, setExpenses] = useState<ExpenseItem[]>([]);
@@ -70,16 +72,11 @@ export default function SpendingScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [syncStatus, setSyncStatus] = useState<SyncStatus>('checking');
-  const [syncError, setSyncError] = useState<string | null>(null);
 
   const [expenseModalVisible, setExpenseModalVisible] = useState(false);
   const [editingExpense, setEditingExpense] = useState<ExpenseItem | null>(null);
   const [budgetModalVisible, setBudgetModalVisible] = useState(false);
   const [scannerModalVisible, setScannerModalVisible] = useState(false);
-
-  const syncInProgress = useRef(false);
-  const syncRequested = useRef(false);
 
   const currentMonthKey = getMonthKey(new Date());
 
@@ -158,103 +155,37 @@ export default function SpendingScreen() {
     };
   }, [loadLocalSpendingData, text.spendingLoadError]);
 
-  const syncSpending = useCallback(async () => {
-    if (syncInProgress.current) {
-      syncRequested.current = true;
+  useEffect(() => {
+    if (syncVersion === 0) {
       return;
     }
 
-    syncInProgress.current = true;
-    try {
-      do {
-        syncRequested.current = false;
-        setSyncStatus('syncing');
-        setSyncError(null);
-        try {
-          const deviceId = await getOrCreateDeviceId(db);
-          const registration = await registerForPushNotificationsAsync({
-            requestPermission: false,
-          }).catch(() => null);
-
-          const result = await syncShoppingList(db, {
-            localDevice: {
-              deviceId,
-              pushToken: registration?.token ?? null,
-              language,
-            },
-          });
-          if (!result) {
-            setSyncStatus('disconnected');
-            return;
-          }
-
-          const { loadedExpenses, loadedCategories, loadedBudgets } =
-            await loadLocalSpendingData();
+    let active = true;
+    loadLocalSpendingData()
+      .then(({ loadedExpenses, loadedCategories, loadedBudgets }) => {
+        if (active) {
           setExpenses(loadedExpenses);
           setCustomCategories(loadedCategories);
           setBudgets(loadedBudgets);
           setErrorMessage(null);
-          setSyncStatus('synced');
-        } catch (error) {
-          console.error('Failed to sync spending data.', error);
-          setSyncStatus('error');
-          setSyncError(error instanceof Error ? error.message : text.spendingSyncFailed);
         }
-      } while (syncRequested.current);
-    } finally {
-      syncInProgress.current = false;
-    }
-  }, [db, language, loadLocalSpendingData, text.spendingSyncFailed]);
+      })
+      .catch((error: unknown) => {
+        console.error('Failed to reload synced spending data.', error);
+        if (active) {
+          setErrorMessage(text.spendingLoadError);
+        }
+      });
 
-  useEffect(() => {
-    if (Platform.OS === 'web') {
-      return;
-    }
-
-    const triggerSyncOnPush = () => {
-      void getDriveConnection(db)
-        .then((connection) => {
-          if (connection) {
-            void syncSpending();
-          }
-        })
-        .catch(() => {});
-    };
-
-    const receivedSub = Notifications.addNotificationReceivedListener(triggerSyncOnPush);
-    const responseSub = Notifications.addNotificationResponseReceivedListener(triggerSyncOnPush);
     return () => {
-      receivedSub.remove();
-      responseSub.remove();
+      active = false;
     };
-  }, [db, syncSpending]);
+  }, [loadLocalSpendingData, syncVersion, text.spendingLoadError]);
 
   useFocusEffect(
     useCallback(() => {
-      let active = true;
-      getDriveConnection(db)
-        .then((connection) => {
-          if (!active) {
-            return;
-          }
-          if (connection) {
-            void syncSpending();
-          } else {
-            setSyncStatus('disconnected');
-          }
-        })
-        .catch((error: unknown) => {
-          console.error('Failed to load Google Drive connection for spending.', error);
-          if (active) {
-            setSyncStatus('error');
-            setSyncError(error instanceof Error ? error.message : text.spendingSyncFailed);
-          }
-        });
-
-      return () => {
-        active = false;
-      };
-    }, [db, syncSpending, text.spendingSyncFailed]),
+      void triggerFocusSync();
+    }, [triggerFocusSync]),
   );
 
   const triggerLightHaptic = () => {
@@ -355,7 +286,7 @@ export default function SpendingScreen() {
       setEditingExpense(null);
       triggerLightHaptic();
       await refreshSpendingData();
-      void syncSpending();
+      void triggerEditSync();
     } catch (error) {
       console.error('Failed to save expense.', error);
       setErrorMessage(text.spendingSaveError);
@@ -373,7 +304,7 @@ export default function SpendingScreen() {
       setEditingExpense(null);
       triggerLightHaptic();
       await refreshSpendingData();
-      void syncSpending();
+      void triggerEditSync();
     } catch (error) {
       console.error('Failed to delete expense.', error);
       setErrorMessage(text.spendingSaveError);
@@ -392,7 +323,7 @@ export default function SpendingScreen() {
       setBudgetModalVisible(false);
       triggerLightHaptic();
       await refreshSpendingData();
-      void syncSpending();
+      void triggerEditSync();
     } catch (error) {
       console.error('Failed to save monthly budgets.', error);
       setErrorMessage(text.spendingSaveError);
@@ -404,7 +335,7 @@ export default function SpendingScreen() {
   const handleCreateCategory = async (input: { name: string; color: string }) => {
     const created = await createExpenseCategory(db, input);
     await refreshSpendingData();
-    void syncSpending();
+    void triggerEditSync();
     return created;
   };
 
@@ -418,7 +349,7 @@ export default function SpendingScreen() {
       setScannerModalVisible(false);
       triggerLightHaptic();
       await refreshSpendingData();
-      void syncSpending();
+      void triggerEditSync();
     } catch (error) {
       console.error('Failed to import receipt.', error);
       setErrorMessage(text.spendingSaveError);
@@ -439,7 +370,7 @@ export default function SpendingScreen() {
       setScannerModalVisible(false);
       triggerLightHaptic();
       await refreshSpendingData();
-      void syncSpending();
+      void triggerEditSync();
     } catch (error) {
       console.error('Failed to split and import receipt.', error);
       setErrorMessage(text.spendingSaveError);
@@ -533,7 +464,7 @@ export default function SpendingScreen() {
             accessibilityRole="button"
             disabled={syncStatus === 'checking' || syncStatus === 'syncing'}
             onPress={() =>
-              syncStatus === 'disconnected' ? router.push('/settings') : void syncSpending()
+              syncStatus === 'disconnected' ? router.push('/settings') : void triggerManualSync()
             }
             style={({ pressed }) => [
               styles.syncAction,

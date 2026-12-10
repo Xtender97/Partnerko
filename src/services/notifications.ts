@@ -68,6 +68,22 @@ export interface PushRegistrationResult extends NotificationStatusResult {
 }
 
 let handlerConfigured = false;
+let androidChannelConfigured = false;
+let cachedPushRegistration: PushRegistrationResult | null = null;
+let lastTokenErrorAt: number | null = null;
+const PUSH_TOKEN_ERROR_RETRY_MS = 60_000;
+
+export function invalidatePushRegistrationCache(): void {
+  cachedPushRegistration = null;
+  lastTokenErrorAt = null;
+}
+
+export function invalidatePushRegistrationCacheIfUnready(): void {
+  if (cachedPushRegistration?.status === 'granted' && cachedPushRegistration.token !== null) {
+    return;
+  }
+  invalidatePushRegistrationCache();
+}
 
 /**
  * Configures foreground notification presentation once for native platforms.
@@ -89,7 +105,7 @@ export function configureNotificationHandler() {
 }
 
 async function ensureAndroidNotificationChannel() {
-  if (Platform.OS !== 'android') {
+  if (Platform.OS !== 'android' || androidChannelConfigured) {
     return;
   }
 
@@ -99,6 +115,7 @@ async function ensureAndroidNotificationChannel() {
     vibrationPattern: [0, 250, 250, 250],
     lightColor: '#42674F',
   });
+  androidChannelConfigured = true;
 }
 
 function mapPermissionStatus(status: PermissionStatus): NotificationPermissionState {
@@ -243,9 +260,26 @@ export async function getAndroidExactTimingStatus(): Promise<AndroidExactTimingS
 
 export async function registerForPushNotificationsAsync(options: {
   requestPermission: boolean;
+  forceRefresh?: boolean;
 }): Promise<PushRegistrationResult> {
   if (Platform.OS === 'web' || !Device.isDevice) {
     return { status: 'unsupported', canAskAgain: false, token: null, error: null };
+  }
+
+  if (!options.forceRefresh && cachedPushRegistration) {
+    const hasValidToken =
+      cachedPushRegistration.status === 'granted' && cachedPushRegistration.token !== null;
+    const withinErrorCooldown =
+      cachedPushRegistration.status === 'granted' &&
+      cachedPushRegistration.token === null &&
+      lastTokenErrorAt !== null &&
+      Date.now() - lastTokenErrorAt < PUSH_TOKEN_ERROR_RETRY_MS;
+    const passiveDeniedOrUndetermined =
+      !options.requestPermission && cachedPushRegistration.status !== 'granted';
+
+    if (hasValidToken || withinErrorCooldown || passiveDeniedOrUndetermined) {
+      return cachedPushRegistration;
+    }
   }
 
   await ensureAndroidNotificationChannel();
@@ -257,12 +291,15 @@ export async function registerForPushNotificationsAsync(options: {
 
   const mappedStatus = mapPermissionStatus(permission.status);
   if (mappedStatus !== 'granted') {
-    return {
+    const result: PushRegistrationResult = {
       status: mappedStatus,
       canAskAgain: permission.canAskAgain,
       token: null,
       error: null,
     };
+    cachedPushRegistration = result;
+    lastTokenErrorAt = null;
+    return result;
   }
 
   const projectId =
@@ -272,19 +309,25 @@ export async function registerForPushNotificationsAsync(options: {
     const tokenResult = await getExpoPushTokenAsync(
       typeof projectId === 'string' && projectId ? { projectId } : undefined,
     );
-    return {
+    const result: PushRegistrationResult = {
       status: 'granted',
       canAskAgain: permission.canAskAgain,
       token: tokenResult.data,
       error: null,
     };
+    cachedPushRegistration = result;
+    lastTokenErrorAt = null;
+    return result;
   } catch (error) {
-    return {
+    const result: PushRegistrationResult = {
       status: 'granted',
       canAskAgain: permission.canAskAgain,
       token: null,
       error: error instanceof Error ? error.message : 'Failed to fetch Expo push token.',
     };
+    cachedPushRegistration = result;
+    lastTokenErrorAt = Date.now();
+    return result;
   }
 }
 

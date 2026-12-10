@@ -1,9 +1,8 @@
 import * as Haptics from 'expo-haptics';
-import * as Notifications from 'expo-notifications';
 import { router, useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
@@ -21,23 +20,20 @@ import { TaskEditorModal } from '@/components/task-editor-modal';
 import type { Translation } from '@/constants/translations';
 import { useTheme } from '@/hooks/use-theme';
 import { useAppPreferences } from '@/providers/app-preferences-provider';
-import { syncShoppingList } from '@/services/google-drive';
+import { useSync } from '@/providers/sync-provider';
 import {
   getAndroidExactTimingStatus,
   getNotificationStatus,
-  notifyPartnerDevices,
   reconcileTaskReminders,
   registerForPushNotificationsAsync,
   requestDisableBatteryOptimization,
   requestExactAlarmPermission,
   type AndroidExactTimingStatus,
   type NotificationPermissionState,
-  type PartnerActivityEvent,
 } from '@/services/notifications';
 import {
   createTask,
   getDriveConnection,
-  getOrCreateDeviceId,
   getTasks,
   removeTask,
   restoreTaskRecurrenceState,
@@ -56,8 +52,6 @@ import {
   sortCompletedTasks,
 } from '@/utils/tasks';
 
-type SyncStatus = 'checking' | 'disconnected' | 'syncing' | 'synced' | 'error';
-
 interface RecurringUndoBanner {
   taskId: string;
   title: string;
@@ -69,12 +63,19 @@ export default function TasksScreen() {
   const db = useSQLiteContext();
   const theme = useTheme();
   const { language, text } = useAppPreferences();
+  const {
+    syncStatus,
+    syncError,
+    syncVersion,
+    triggerFocusSync,
+    triggerEditSync,
+    triggerManualSync,
+    enqueueNotifyEvents,
+  } = useSync();
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [syncStatus, setSyncStatus] = useState<SyncStatus>('checking');
-  const [syncError, setSyncError] = useState<string | null>(null);
   const [editorVisible, setEditorVisible] = useState(false);
   const [editingTask, setEditingTask] = useState<TaskItem | null>(null);
   const [undoBanner, setUndoBanner] = useState<RecurringUndoBanner | null>(null);
@@ -88,10 +89,6 @@ export default function TasksScreen() {
     batteryOptimization: 'unsupported',
   });
   const [isFixingAndroidTiming, setIsFixingAndroidTiming] = useState(false);
-
-  const syncInProgress = useRef(false);
-  const syncRequested = useRef(false);
-  const pendingNotifyEvents = useRef<PartnerActivityEvent[]>([]);
 
   const dateLabels = useMemo(
     () => ({
@@ -176,111 +173,36 @@ export default function TasksScreen() {
     };
   }, [db, language, refreshPermissionStatus]);
 
-  const syncTasks = useCallback(async () => {
-    if (syncInProgress.current) {
-      syncRequested.current = true;
+  useEffect(() => {
+    if (syncVersion === 0) {
       return;
     }
 
-    syncInProgress.current = true;
-    try {
-      do {
-        syncRequested.current = false;
-        setSyncStatus('syncing');
-        setSyncError(null);
-        try {
-          const deviceId = await getOrCreateDeviceId(db);
-          const registration = await registerForPushNotificationsAsync({
-            requestPermission: false,
-          }).catch(() => null);
-          if (registration) {
-            setNotificationStatus(registration.status);
-            setCanAskAgain(registration.canAskAgain);
-          }
-
-          const result = await syncShoppingList(db, {
-            localDevice: {
-              deviceId,
-              pushToken: registration?.token ?? null,
-              language,
-            },
-          });
-          if (!result) {
-            pendingNotifyEvents.current.length = 0;
-            setSyncStatus('disconnected');
-            return;
-          }
-
-          const loaded = await getTasks(db);
+    let active = true;
+    getTasks(db)
+      .then((loaded) => {
+        if (active) {
           setTasks(loaded);
           setErrorMessage(null);
-          setSyncStatus('synced');
-
-          const eventsToSend = pendingNotifyEvents.current.splice(0);
-          if (eventsToSend.length > 0 && result.partnerDevices.length > 0) {
-            void notifyPartnerDevices(result.partnerDevices, eventsToSend);
-          }
-        } catch (error) {
-          console.error('Failed to sync tasks.', error);
-          setSyncStatus('error');
-          setSyncError(error instanceof Error ? error.message : text.tasksSyncFailed);
         }
-      } while (syncRequested.current);
-    } finally {
-      syncInProgress.current = false;
-    }
-  }, [db, language, text.tasksSyncFailed]);
+      })
+      .catch((error: unknown) => {
+        console.error('Failed to reload synced tasks.', error);
+        if (active) {
+          setErrorMessage(text.tasksLoadError);
+        }
+      });
 
-  useEffect(() => {
-    if (Platform.OS === 'web') {
-      return;
-    }
-
-    const triggerSyncOnPush = () => {
-      void getDriveConnection(db)
-        .then((connection) => {
-          if (connection) {
-            void syncTasks();
-          }
-        })
-        .catch(() => {});
-    };
-
-    const receivedSub = Notifications.addNotificationReceivedListener(triggerSyncOnPush);
-    const responseSub = Notifications.addNotificationResponseReceivedListener(triggerSyncOnPush);
     return () => {
-      receivedSub.remove();
-      responseSub.remove();
+      active = false;
     };
-  }, [db, syncTasks]);
+  }, [db, syncVersion, text.tasksLoadError]);
 
   useFocusEffect(
     useCallback(() => {
-      let active = true;
       void refreshPermissionStatus();
-      getDriveConnection(db)
-        .then((connection) => {
-          if (!active) {
-            return;
-          }
-          if (connection) {
-            void syncTasks();
-          } else {
-            setSyncStatus('disconnected');
-          }
-        })
-        .catch((error: unknown) => {
-          console.error('Failed to load Google Drive connection for tasks.', error);
-          if (active) {
-            setSyncStatus('error');
-            setSyncError(error instanceof Error ? error.message : text.tasksSyncFailed);
-          }
-        });
-
-      return () => {
-        active = false;
-      };
-    }, [db, refreshPermissionStatus, syncTasks, text.tasksSyncFailed]),
+      void triggerFocusSync();
+    }, [refreshPermissionStatus, triggerFocusSync]),
   );
 
   const activeTasks = useMemo(
@@ -306,7 +228,10 @@ export default function TasksScreen() {
 
     setIsEnablingNotifications(true);
     try {
-      const result = await registerForPushNotificationsAsync({ requestPermission: true });
+      const result = await registerForPushNotificationsAsync({
+        requestPermission: true,
+        forceRefresh: true,
+      });
       setNotificationStatus(result.status);
       setCanAskAgain(result.canAskAgain);
 
@@ -314,7 +239,7 @@ export default function TasksScreen() {
         await reconcileTaskReminders(tasks, language);
         const connection = await getDriveConnection(db);
         if (connection) {
-          void syncTasks();
+          void triggerManualSync();
         }
       }
     } catch (error) {
@@ -365,17 +290,19 @@ export default function TasksScreen() {
         await updateTask(db, editingTask.id, input);
       } else {
         const created = await createTask(db, input);
-        pendingNotifyEvents.current.push({
-          type: 'task_added',
-          taskTitle: created.title,
-        });
+        enqueueNotifyEvents([
+          {
+            type: 'task_added',
+            taskTitle: created.title,
+          },
+        ]);
       }
       setUndoBanner(null);
       setEditorVisible(false);
       setEditingTask(null);
       triggerLightHaptic();
       await refreshTasks();
-      void syncTasks();
+      void triggerEditSync();
     } catch (error) {
       console.error('Failed to save task.', error);
       setErrorMessage(text.tasksSaveError);
@@ -393,7 +320,7 @@ export default function TasksScreen() {
       setEditorVisible(false);
       setEditingTask(null);
       await refreshTasks();
-      void syncTasks();
+      void triggerEditSync();
     } catch (error) {
       console.error('Failed to delete task.', error);
       setErrorMessage(text.tasksSaveError);
@@ -417,23 +344,27 @@ export default function TasksScreen() {
           nextDueAt: result.task.dueAt,
           previousState: result.previousState,
         });
-        pendingNotifyEvents.current.push({
-          type: 'task_completed',
-          taskTitle: result.task.title,
-        });
+        enqueueNotifyEvents([
+          {
+            type: 'task_completed',
+            taskTitle: result.task.title,
+          },
+        ]);
       } else {
         setUndoBanner((prev) => (prev?.taskId === result.task.id ? null : prev));
         if (result.task.completedAt) {
-          pendingNotifyEvents.current.push({
-            type: 'task_completed',
-            taskTitle: result.task.title,
-          });
+          enqueueNotifyEvents([
+            {
+              type: 'task_completed',
+              taskTitle: result.task.title,
+            },
+          ]);
         }
       }
 
       triggerLightHaptic();
       await refreshTasks();
-      void syncTasks();
+      void triggerEditSync();
     } catch (error) {
       console.error('Failed to toggle task completion.', error);
       setErrorMessage(text.tasksSaveError);
@@ -451,7 +382,7 @@ export default function TasksScreen() {
       await restoreTaskRecurrenceState(db, banner.taskId, banner.previousState);
       triggerLightHaptic();
       await refreshTasks();
-      void syncTasks();
+      void triggerEditSync();
     } catch (error) {
       console.error('Failed to restore recurring task.', error);
       setErrorMessage(text.tasksSaveError);
@@ -559,7 +490,7 @@ export default function TasksScreen() {
             accessibilityRole="button"
             disabled={syncStatus === 'checking' || syncStatus === 'syncing'}
             onPress={() =>
-              syncStatus === 'disconnected' ? router.push('/settings') : void syncTasks()
+              syncStatus === 'disconnected' ? router.push('/settings') : void triggerManualSync()
             }
             style={({ pressed }) => [
               styles.syncAction,

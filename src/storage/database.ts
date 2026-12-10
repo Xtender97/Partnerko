@@ -362,46 +362,119 @@ async function runSerializedTransaction(
   return run;
 }
 
+export interface SyncLocalSnapshot {
+  items: SyncableShoppingItem[];
+  tasks: SyncableTaskItem[];
+  expenses: SyncableExpenseItem[];
+  expenseCategories: SyncableExpenseCategory[];
+  monthlyBudgets: SyncableMonthlyBudget[];
+}
+
+export interface SharedSyncPayload {
+  items: SharedShoppingItem[];
+  tasks: SharedTaskItem[];
+  expenses: SharedExpenseItem[];
+  expenseCategories: SharedExpenseCategory[];
+  monthlyBudgets: SharedMonthlyBudget[];
+}
+
+export interface ApplySyncedSnapshotResult {
+  hasPending: boolean;
+  tasksChanged: boolean;
+  writesExecuted: number;
+}
+
+export async function hasPendingLocalChanges(db: SQLiteDatabase): Promise<boolean> {
+  const row = await db.getFirstAsync<{ hasPending: number }>(`
+    SELECT EXISTS (
+      SELECT 1 FROM shopping_items WHERE sync_state = 'pending'
+      UNION ALL
+      SELECT 1 FROM tasks WHERE sync_state = 'pending'
+      UNION ALL
+      SELECT 1 FROM expenses WHERE sync_state = 'pending'
+      UNION ALL
+      SELECT 1 FROM expense_categories WHERE sync_state = 'pending'
+      UNION ALL
+      SELECT 1 FROM monthly_budgets WHERE sync_state = 'pending'
+    ) AS hasPending
+  `);
+  return Boolean(row?.hasPending);
+}
+
+export async function getSyncLocalSnapshot(db: SQLiteDatabase): Promise<SyncLocalSnapshot> {
+  const [items, tasks, expenses, expenseCategories, monthlyBudgets] = await Promise.all([
+    getSyncableShoppingItems(db),
+    getSyncableTasks(db),
+    getSyncableExpenses(db),
+    getSyncableExpenseCategories(db),
+    getSyncableMonthlyBudgets(db),
+  ]);
+  return { items, tasks, expenses, expenseCategories, monthlyBudgets };
+}
+
+async function applyShoppingItemsInTransaction(
+  db: SQLiteDatabase,
+  snapshot: SyncableShoppingItem[],
+  items: SharedShoppingItem[],
+): Promise<number> {
+  const snapshotById = new Map(snapshot.map((item) => [item.id, item]));
+  const currentItems = await getSyncableShoppingItems(db);
+  const currentById = new Map(currentItems.map((item) => [item.id, item]));
+  let writes = 0;
+
+  for (const item of items) {
+    const current = currentById.get(item.id);
+    const previous = snapshotById.get(item.id);
+    if (current && (!previous || !sameSharedShoppingItem(current, previous))) {
+      continue;
+    }
+
+    if (current && sameSharedShoppingItem(current, item)) {
+      if (current.syncState === 'synced') {
+        continue;
+      }
+      await db.runAsync(
+        "UPDATE shopping_items SET sync_state = 'synced' WHERE id = ?",
+        item.id,
+      );
+      writes += 1;
+      continue;
+    }
+
+    await db.runAsync(
+      `INSERT INTO shopping_items (
+         id, name, created_by, created_at, updated_at, bought_at, deleted_at, sync_state
+       )
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'synced')
+       ON CONFLICT(id) DO UPDATE SET
+         name = excluded.name,
+         created_by = excluded.created_by,
+         created_at = excluded.created_at,
+         updated_at = excluded.updated_at,
+         bought_at = excluded.bought_at,
+         deleted_at = excluded.deleted_at,
+         sync_state = 'synced'`,
+      item.id,
+      item.name,
+      item.createdBy,
+      item.createdAt,
+      item.updatedAt,
+      item.boughtAt,
+      item.deletedAt,
+    );
+    writes += 1;
+  }
+
+  return writes;
+}
+
 export async function applySyncedShoppingItems(
   db: SQLiteDatabase,
   snapshot: SyncableShoppingItem[],
   items: SharedShoppingItem[],
 ): Promise<boolean> {
-  const snapshotById = new Map(snapshot.map((item) => [item.id, item]));
-
   await runSerializedTransaction(db, async () => {
-    const currentItems = await getSyncableShoppingItems(db);
-    const currentById = new Map(currentItems.map((item) => [item.id, item]));
-
-    for (const item of items) {
-      const current = currentById.get(item.id);
-      const previous = snapshotById.get(item.id);
-      if (current && (!previous || !sameSharedShoppingItem(current, previous))) {
-        continue;
-      }
-
-      await db.runAsync(
-        `INSERT INTO shopping_items (
-           id, name, created_by, created_at, updated_at, bought_at, deleted_at, sync_state
-         )
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'synced')
-         ON CONFLICT(id) DO UPDATE SET
-           name = excluded.name,
-           created_by = excluded.created_by,
-           created_at = excluded.created_at,
-           updated_at = excluded.updated_at,
-           bought_at = excluded.bought_at,
-           deleted_at = excluded.deleted_at,
-           sync_state = 'synced'`,
-        item.id,
-        item.name,
-        item.createdBy,
-        item.createdAt,
-        item.updatedAt,
-        item.boughtAt,
-        item.deletedAt,
-      );
-    }
+    await applyShoppingItemsInTransaction(db, snapshot, items);
   });
 
   const pending = await db.getFirstAsync<{ count: number }>(
@@ -683,71 +756,93 @@ function sameSharedTaskItem(first: SharedTaskItem, second: SharedTaskItem) {
   );
 }
 
+async function applyTasksInTransaction(
+  db: SQLiteDatabase,
+  snapshot: SyncableTaskItem[],
+  tasks: SharedTaskItem[],
+): Promise<{ writes: number; tasksChanged: boolean }> {
+  const snapshotById = new Map(snapshot.map((task) => [task.id, task]));
+  const currentTasks = await getSyncableTasks(db);
+  const currentById = new Map(currentTasks.map((task) => [task.id, task]));
+  let writes = 0;
+  let tasksChanged = false;
+
+  for (const task of tasks) {
+    const current = currentById.get(task.id);
+    const previous = snapshotById.get(task.id);
+    if (current && (!previous || !sameSharedTaskItem(current, previous))) {
+      continue;
+    }
+
+    if (current && sameSharedTaskItem(current, task)) {
+      if (current.syncState === 'synced') {
+        continue;
+      }
+      await db.runAsync("UPDATE tasks SET sync_state = 'synced' WHERE id = ?", task.id);
+      writes += 1;
+      continue;
+    }
+
+    await db.runAsync(
+      `INSERT INTO tasks (
+         id,
+         title,
+         notes,
+         due_at,
+         remind_at,
+         recurrence_unit,
+         recurrence_interval,
+         completed_at,
+         last_completed_at,
+         created_by,
+         created_at,
+         updated_at,
+         deleted_at,
+         sync_state
+       )
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced')
+       ON CONFLICT(id) DO UPDATE SET
+         title = excluded.title,
+         notes = excluded.notes,
+         due_at = excluded.due_at,
+         remind_at = excluded.remind_at,
+         recurrence_unit = excluded.recurrence_unit,
+         recurrence_interval = excluded.recurrence_interval,
+         completed_at = excluded.completed_at,
+         last_completed_at = excluded.last_completed_at,
+         created_by = excluded.created_by,
+         created_at = excluded.created_at,
+         updated_at = excluded.updated_at,
+         deleted_at = excluded.deleted_at,
+         sync_state = 'synced'`,
+      task.id,
+      task.title,
+      task.notes,
+      task.dueAt,
+      task.remindAt,
+      task.recurrenceUnit,
+      task.recurrenceInterval,
+      task.completedAt,
+      task.lastCompletedAt,
+      task.createdBy,
+      task.createdAt,
+      task.updatedAt,
+      task.deletedAt,
+    );
+    writes += 1;
+    tasksChanged = true;
+  }
+
+  return { writes, tasksChanged };
+}
+
 export async function applySyncedTasks(
   db: SQLiteDatabase,
   snapshot: SyncableTaskItem[],
   tasks: SharedTaskItem[],
 ): Promise<boolean> {
-  const snapshotById = new Map(snapshot.map((task) => [task.id, task]));
-
   await runSerializedTransaction(db, async () => {
-    const currentTasks = await getSyncableTasks(db);
-    const currentById = new Map(currentTasks.map((task) => [task.id, task]));
-
-    for (const task of tasks) {
-      const current = currentById.get(task.id);
-      const previous = snapshotById.get(task.id);
-      if (current && (!previous || !sameSharedTaskItem(current, previous))) {
-        continue;
-      }
-
-      await db.runAsync(
-        `INSERT INTO tasks (
-           id,
-           title,
-           notes,
-           due_at,
-           remind_at,
-           recurrence_unit,
-           recurrence_interval,
-           completed_at,
-           last_completed_at,
-           created_by,
-           created_at,
-           updated_at,
-           deleted_at,
-           sync_state
-         )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced')
-         ON CONFLICT(id) DO UPDATE SET
-           title = excluded.title,
-           notes = excluded.notes,
-           due_at = excluded.due_at,
-           remind_at = excluded.remind_at,
-           recurrence_unit = excluded.recurrence_unit,
-           recurrence_interval = excluded.recurrence_interval,
-           completed_at = excluded.completed_at,
-           last_completed_at = excluded.last_completed_at,
-           created_by = excluded.created_by,
-           created_at = excluded.created_at,
-           updated_at = excluded.updated_at,
-           deleted_at = excluded.deleted_at,
-           sync_state = 'synced'`,
-        task.id,
-        task.title,
-        task.notes,
-        task.dueAt,
-        task.remindAt,
-        task.recurrenceUnit,
-        task.recurrenceInterval,
-        task.completedAt,
-        task.lastCompletedAt,
-        task.createdBy,
-        task.createdAt,
-        task.updatedAt,
-        task.deletedAt,
-      );
-    }
+    await applyTasksInTransaction(db, snapshot, tasks);
   });
 
   const pending = await db.getFirstAsync<{ count: number }>(
@@ -1420,75 +1515,95 @@ function sameSharedExpenseItem(first: SharedExpenseItem, second: SharedExpenseIt
   );
 }
 
+async function applyExpensesInTransaction(
+  db: SQLiteDatabase,
+  snapshot: SyncableExpenseItem[],
+  expenses: SharedExpenseItem[],
+): Promise<number> {
+  const snapshotById = new Map(snapshot.map((expense) => [expense.id, expense]));
+  const currentExpenses = await getSyncableExpenses(db);
+  const currentById = new Map(currentExpenses.map((expense) => [expense.id, expense]));
+  let writes = 0;
+
+  for (const expense of expenses) {
+    const current = currentById.get(expense.id);
+    const previous = snapshotById.get(expense.id);
+    if (current && (!previous || !sameSharedExpenseItem(current, previous))) {
+      continue;
+    }
+
+    if (current && sameSharedExpenseItem(current, expense)) {
+      if (current.syncState === 'synced') {
+        continue;
+      }
+      await db.runAsync("UPDATE expenses SET sync_state = 'synced' WHERE id = ?", expense.id);
+      writes += 1;
+      continue;
+    }
+
+    const receiptItemsJson = expense.receiptItems
+      ? JSON.stringify(expense.receiptItems)
+      : null;
+
+    await db.runAsync(
+      `INSERT INTO expenses (
+         id,
+         title,
+         amount,
+         category_id,
+         spent_at,
+         notes,
+         receipt_invoice_number,
+         receipt_merchant,
+         receipt_items_json,
+         created_by,
+         created_at,
+         updated_at,
+         deleted_at,
+         sync_state
+       )
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced')
+       ON CONFLICT(id) DO UPDATE SET
+         title = excluded.title,
+         amount = excluded.amount,
+         category_id = excluded.category_id,
+         spent_at = excluded.spent_at,
+         notes = excluded.notes,
+         receipt_invoice_number = excluded.receipt_invoice_number,
+         receipt_merchant = excluded.receipt_merchant,
+         receipt_items_json = excluded.receipt_items_json,
+         created_by = excluded.created_by,
+         created_at = excluded.created_at,
+         updated_at = excluded.updated_at,
+         deleted_at = excluded.deleted_at,
+         sync_state = 'synced'`,
+      expense.id,
+      expense.title,
+      roundRsdAmount(expense.amount),
+      expense.categoryId,
+      expense.spentAt,
+      expense.notes,
+      expense.receiptInvoiceNumber,
+      expense.receiptMerchant,
+      receiptItemsJson,
+      expense.createdBy,
+      expense.createdAt,
+      expense.updatedAt,
+      expense.deletedAt,
+    );
+    writes += 1;
+  }
+
+  return writes;
+}
+
 export async function applySyncedExpenses(
   db: SQLiteDatabase,
   snapshot: SyncableExpenseItem[],
   expenses: SharedExpenseItem[],
 ): Promise<boolean> {
-  const snapshotById = new Map(snapshot.map((expense) => [expense.id, expense]));
-
   await runSerializedTransaction(db, async () => {
-    const currentExpenses = await getSyncableExpenses(db);
-    const currentById = new Map(currentExpenses.map((expense) => [expense.id, expense]));
-
-    for (const expense of expenses) {
-      const current = currentById.get(expense.id);
-      const previous = snapshotById.get(expense.id);
-      if (current && (!previous || !sameSharedExpenseItem(current, previous))) {
-        continue;
-      }
-
-      const receiptItemsJson = expense.receiptItems
-        ? JSON.stringify(expense.receiptItems)
-        : null;
-
-      await db.runAsync(
-        `INSERT INTO expenses (
-           id,
-           title,
-           amount,
-           category_id,
-           spent_at,
-           notes,
-           receipt_invoice_number,
-           receipt_merchant,
-           receipt_items_json,
-           created_by,
-           created_at,
-           updated_at,
-           deleted_at,
-           sync_state
-         )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced')
-         ON CONFLICT(id) DO UPDATE SET
-           title = excluded.title,
-           amount = excluded.amount,
-           category_id = excluded.category_id,
-           spent_at = excluded.spent_at,
-           notes = excluded.notes,
-           receipt_invoice_number = excluded.receipt_invoice_number,
-           receipt_merchant = excluded.receipt_merchant,
-           receipt_items_json = excluded.receipt_items_json,
-           created_by = excluded.created_by,
-           created_at = excluded.created_at,
-           updated_at = excluded.updated_at,
-           deleted_at = excluded.deleted_at,
-           sync_state = 'synced'`,
-        expense.id,
-        expense.title,
-        roundRsdAmount(expense.amount),
-        expense.categoryId,
-        expense.spentAt,
-        expense.notes,
-        expense.receiptInvoiceNumber,
-        expense.receiptMerchant,
-        receiptItemsJson,
-        expense.createdBy,
-        expense.createdAt,
-        expense.updatedAt,
-        expense.deletedAt,
-      );
-    }
+    await applyExpensesInTransaction(db, snapshot, expenses);
   });
 
   const pending = await db.getFirstAsync<{ count: number }>(
@@ -1585,44 +1700,67 @@ function sameSharedExpenseCategory(
   );
 }
 
+async function applyExpenseCategoriesInTransaction(
+  db: SQLiteDatabase,
+  snapshot: SyncableExpenseCategory[],
+  categories: SharedExpenseCategory[],
+): Promise<number> {
+  const snapshotById = new Map(snapshot.map((category) => [category.id, category]));
+  const currentCategories = await getSyncableExpenseCategories(db);
+  const currentById = new Map(currentCategories.map((category) => [category.id, category]));
+  let writes = 0;
+
+  for (const category of categories) {
+    const current = currentById.get(category.id);
+    const previous = snapshotById.get(category.id);
+    if (current && (!previous || !sameSharedExpenseCategory(current, previous))) {
+      continue;
+    }
+
+    if (current && sameSharedExpenseCategory(current, category)) {
+      if (current.syncState === 'synced') {
+        continue;
+      }
+      await db.runAsync(
+        "UPDATE expense_categories SET sync_state = 'synced' WHERE id = ?",
+        category.id,
+      );
+      writes += 1;
+      continue;
+    }
+
+    await db.runAsync(
+      `INSERT INTO expense_categories (
+         id, name, color, created_at, updated_at, deleted_at, sync_state
+       )
+       VALUES (?, ?, ?, ?, ?, ?, 'synced')
+       ON CONFLICT(id) DO UPDATE SET
+         name = excluded.name,
+         color = excluded.color,
+         created_at = excluded.created_at,
+         updated_at = excluded.updated_at,
+         deleted_at = excluded.deleted_at,
+         sync_state = 'synced'`,
+      category.id,
+      category.name,
+      category.color,
+      category.createdAt,
+      category.updatedAt,
+      category.deletedAt,
+    );
+    writes += 1;
+  }
+
+  return writes;
+}
+
 export async function applySyncedExpenseCategories(
   db: SQLiteDatabase,
   snapshot: SyncableExpenseCategory[],
   categories: SharedExpenseCategory[],
 ): Promise<boolean> {
-  const snapshotById = new Map(snapshot.map((category) => [category.id, category]));
-
   await runSerializedTransaction(db, async () => {
-    const currentCategories = await getSyncableExpenseCategories(db);
-    const currentById = new Map(currentCategories.map((category) => [category.id, category]));
-
-    for (const category of categories) {
-      const current = currentById.get(category.id);
-      const previous = snapshotById.get(category.id);
-      if (current && (!previous || !sameSharedExpenseCategory(current, previous))) {
-        continue;
-      }
-
-      await db.runAsync(
-        `INSERT INTO expense_categories (
-           id, name, color, created_at, updated_at, deleted_at, sync_state
-         )
-         VALUES (?, ?, ?, ?, ?, ?, 'synced')
-         ON CONFLICT(id) DO UPDATE SET
-           name = excluded.name,
-           color = excluded.color,
-           created_at = excluded.created_at,
-           updated_at = excluded.updated_at,
-           deleted_at = excluded.deleted_at,
-           sync_state = 'synced'`,
-        category.id,
-        category.name,
-        category.color,
-        category.createdAt,
-        category.updatedAt,
-        category.deletedAt,
-      );
-    }
+    await applyExpenseCategoriesInTransaction(db, snapshot, categories);
   });
 
   const pending = await db.getFirstAsync<{ count: number }>(
@@ -1815,50 +1953,103 @@ function sameSharedMonthlyBudget(first: SharedMonthlyBudget, second: SharedMonth
   );
 }
 
+async function applyMonthlyBudgetsInTransaction(
+  db: SQLiteDatabase,
+  snapshot: SyncableMonthlyBudget[],
+  budgets: SharedMonthlyBudget[],
+): Promise<number> {
+  const snapshotById = new Map(snapshot.map((budget) => [budget.id, budget]));
+  const currentBudgets = await getSyncableMonthlyBudgets(db);
+  const currentById = new Map(currentBudgets.map((budget) => [budget.id, budget]));
+  let writes = 0;
+
+  for (const budget of budgets) {
+    const current = currentById.get(budget.id);
+    const previous = snapshotById.get(budget.id);
+    if (current && (!previous || !sameSharedMonthlyBudget(current, previous))) {
+      continue;
+    }
+
+    if (current && sameSharedMonthlyBudget(current, budget)) {
+      if (current.syncState === 'synced') {
+        continue;
+      }
+      await db.runAsync(
+        "UPDATE monthly_budgets SET sync_state = 'synced' WHERE id = ?",
+        budget.id,
+      );
+      writes += 1;
+      continue;
+    }
+
+    await db.runAsync(
+      `INSERT INTO monthly_budgets (
+         id, month, category_id, amount, created_at, updated_at, deleted_at, sync_state
+       )
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'synced')
+       ON CONFLICT(id) DO UPDATE SET
+         month = excluded.month,
+         category_id = excluded.category_id,
+         amount = excluded.amount,
+         created_at = excluded.created_at,
+         updated_at = excluded.updated_at,
+         deleted_at = excluded.deleted_at,
+         sync_state = 'synced'`,
+      budget.id,
+      budget.month,
+      budget.categoryId,
+      roundRsdAmount(budget.amount),
+      budget.createdAt,
+      budget.updatedAt,
+      budget.deletedAt,
+    );
+    writes += 1;
+  }
+
+  return writes;
+}
+
 export async function applySyncedMonthlyBudgets(
   db: SQLiteDatabase,
   snapshot: SyncableMonthlyBudget[],
   budgets: SharedMonthlyBudget[],
 ): Promise<boolean> {
-  const snapshotById = new Map(snapshot.map((budget) => [budget.id, budget]));
-
   await runSerializedTransaction(db, async () => {
-    const currentBudgets = await getSyncableMonthlyBudgets(db);
-    const currentById = new Map(currentBudgets.map((budget) => [budget.id, budget]));
-
-    for (const budget of budgets) {
-      const current = currentById.get(budget.id);
-      const previous = snapshotById.get(budget.id);
-      if (current && (!previous || !sameSharedMonthlyBudget(current, previous))) {
-        continue;
-      }
-
-      await db.runAsync(
-        `INSERT INTO monthly_budgets (
-           id, month, category_id, amount, created_at, updated_at, deleted_at, sync_state
-         )
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'synced')
-         ON CONFLICT(id) DO UPDATE SET
-           month = excluded.month,
-           category_id = excluded.category_id,
-           amount = excluded.amount,
-           created_at = excluded.created_at,
-           updated_at = excluded.updated_at,
-           deleted_at = excluded.deleted_at,
-           sync_state = 'synced'`,
-        budget.id,
-        budget.month,
-        budget.categoryId,
-        roundRsdAmount(budget.amount),
-        budget.createdAt,
-        budget.updatedAt,
-        budget.deletedAt,
-      );
-    }
+    await applyMonthlyBudgetsInTransaction(db, snapshot, budgets);
   });
 
   const pending = await db.getFirstAsync<{ count: number }>(
     "SELECT COUNT(*) AS count FROM monthly_budgets WHERE sync_state = 'pending'",
   );
   return (pending?.count ?? 0) > 0;
+}
+
+export async function applySyncedSnapshot(
+  db: SQLiteDatabase,
+  snapshot: SyncLocalSnapshot,
+  incoming: SharedSyncPayload,
+): Promise<ApplySyncedSnapshotResult> {
+  let writesExecuted = 0;
+  let tasksChanged = false;
+
+  await runSerializedTransaction(db, async () => {
+    writesExecuted += await applyShoppingItemsInTransaction(db, snapshot.items, incoming.items);
+    const taskResult = await applyTasksInTransaction(db, snapshot.tasks, incoming.tasks);
+    writesExecuted += taskResult.writes;
+    tasksChanged = taskResult.tasksChanged;
+    writesExecuted += await applyExpensesInTransaction(db, snapshot.expenses, incoming.expenses);
+    writesExecuted += await applyExpenseCategoriesInTransaction(
+      db,
+      snapshot.expenseCategories,
+      incoming.expenseCategories,
+    );
+    writesExecuted += await applyMonthlyBudgetsInTransaction(
+      db,
+      snapshot.monthlyBudgets,
+      incoming.monthlyBudgets,
+    );
+  });
+
+  const hasPending = await hasPendingLocalChanges(db);
+  return { hasPending, tasksChanged, writesExecuted };
 }
