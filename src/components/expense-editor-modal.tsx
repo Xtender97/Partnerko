@@ -24,6 +24,10 @@ import { useAppPreferences } from '@/providers/app-preferences-provider';
 import type { ExpenseCategory, ExpenseInput, ExpenseItem } from '@/storage/database';
 import { formatCreatedMeta } from '@/utils/author';
 import {
+  categorizeManualExpense,
+  type CategorizationIndex,
+} from '@/utils/expense-categorizer';
+import {
   CUSTOM_CATEGORY_COLORS,
   formatExpenseDateSection,
   formatQuantity,
@@ -42,6 +46,7 @@ interface ExpenseEditorModalProps {
   relatedReceiptExpenses?: ExpenseItem[];
   defaultMonthKey: string;
   customCategories: ExpenseCategory[];
+  categorizationIndex?: CategorizationIndex;
   isSaving: boolean;
   onClose: () => void;
   onSave: (input: ExpenseInput) => Promise<void>;
@@ -75,6 +80,7 @@ export function ExpenseEditorModal({
   relatedReceiptExpenses,
   defaultMonthKey,
   customCategories,
+  categorizationIndex,
   isSaving,
   onClose,
   onSave,
@@ -89,6 +95,7 @@ export function ExpenseEditorModal({
       visible={visible}>
       {visible ? (
         <ExpenseEditorForm
+          categorizationIndex={categorizationIndex}
           customCategories={customCategories}
           defaultMonthKey={defaultMonthKey}
           expense={expense}
@@ -110,6 +117,7 @@ function ExpenseEditorForm({
   relatedReceiptExpenses,
   defaultMonthKey,
   customCategories,
+  categorizationIndex,
   isSaving,
   onClose,
   onSave,
@@ -123,6 +131,8 @@ function ExpenseEditorForm({
   const [amountText, setAmountText] = useState(expense ? formatInputAmount(expense.amount) : '');
   const [title, setTitle] = useState(expense?.title ?? '');
   const [categoryId, setCategoryId] = useState(expense?.categoryId ?? 'groceries');
+  const [hasManualCategoryChoice, setHasManualCategoryChoice] = useState(Boolean(expense));
+  const [isAutoCategory, setIsAutoCategory] = useState(false);
   const [spentAt, setSpentAt] = useState(expense?.spentAt ?? defaultSpentAtForMonth(defaultMonthKey));
   const [notes, setNotes] = useState(expense?.notes ?? '');
   const [showDatePicker, setShowDatePicker] = useState(false);
@@ -172,6 +182,20 @@ function ExpenseEditorForm({
     );
   };
 
+  const maybeApplyAutoCategory = (nextTitle: string, nextNotes: string) => {
+    if (hasManualCategoryChoice || !categorizationIndex) {
+      return;
+    }
+    const suggestion = categorizeManualExpense(nextTitle, nextNotes, categorizationIndex);
+    if (suggestion.source !== 'fallback') {
+      setCategoryId(suggestion.categoryId);
+      setIsAutoCategory(true);
+    } else if (isAutoCategory) {
+      setCategoryId('groceries');
+      setIsAutoCategory(false);
+    }
+  };
+
   const handleCreateCategory = async () => {
     if (isCreatingCategory) {
       return;
@@ -184,6 +208,8 @@ function ExpenseEditorForm({
     try {
       const created = await onCreateCategory({ name: trimmed, color: newCategoryColor });
       setCategoryId(created.id);
+      setHasManualCategoryChoice(true);
+      setIsAutoCategory(false);
       setNewCategoryName('');
       setShowNewCategory(false);
     } catch (error) {
@@ -496,6 +522,7 @@ function ExpenseEditorForm({
               maxLength={140}
               onChangeText={(value) => {
                 setTitle(value);
+                maybeApplyAutoCategory(value, notes);
                 if (validationError) {
                   setValidationError(null);
                 }
@@ -518,7 +545,10 @@ function ExpenseEditorForm({
               maxLength={400}
               multiline
               numberOfLines={3}
-              onChangeText={setNotes}
+              onChangeText={(value) => {
+                setNotes(value);
+                maybeApplyAutoCategory(title, value);
+              }}
               placeholder={text.expenseNotesPlaceholder}
               placeholderTextColor={theme.textMuted}
               style={[
@@ -532,9 +562,25 @@ function ExpenseEditorForm({
 
           <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
             <View style={styles.sectionHeaderRow}>
-              <Text style={[styles.label, { color: theme.text }]}>
-                {text.expenseCategoryLabel}
-              </Text>
+              <View style={styles.categoryHeaderLeft}>
+                <Text style={[styles.label, { color: theme.text }]}>
+                  {text.expenseCategoryLabel}
+                </Text>
+                {isAutoCategory ? (
+                  <View
+                    style={[
+                      styles.autoBadge,
+                      {
+                        backgroundColor: theme.backgroundSelected,
+                        borderColor: theme.borderStrong,
+                      },
+                    ]}>
+                    <Text style={[styles.autoBadgeText, { color: theme.primary }]}>
+                      {text.expenseCategoryAutoBadge}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
               <Pressable
                 onPress={() => setShowNewCategory((prev) => !prev)}
                 style={styles.clearLink}>
@@ -550,7 +596,11 @@ function ExpenseEditorForm({
                 return (
                   <Pressable
                     key={category.id}
-                    onPress={() => setCategoryId(category.id)}
+                    onPress={() => {
+                      setCategoryId(category.id);
+                      setHasManualCategoryChoice(true);
+                      setIsAutoCategory(false);
+                    }}
                     style={({ pressed }) => [
                       styles.categoryChip,
                       {
@@ -871,6 +921,18 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 12,
   },
+  categoryHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  autoBadge: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  autoBadgeText: { fontSize: 11, fontWeight: '700' },
   clearLink: { paddingVertical: 4, paddingHorizontal: 4 },
   clearLinkText: { fontSize: 13, fontWeight: '700' },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },

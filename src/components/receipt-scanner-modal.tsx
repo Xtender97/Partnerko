@@ -26,6 +26,11 @@ import {
   type ExpenseInput,
 } from '@/storage/database';
 import {
+  categorizeFiscalReceipt,
+  EMPTY_CATEGORIZATION_INDEX,
+  type CategorizationIndex,
+} from '@/utils/expense-categorizer';
+import {
   CUSTOM_CATEGORY_COLORS,
   FiscalReceiptError,
   formatExpenseDateSection,
@@ -41,6 +46,7 @@ import {
 interface ReceiptScannerModalProps {
   visible: boolean;
   customCategories: ExpenseCategory[];
+  categorizationIndex?: CategorizationIndex;
   isSaving: boolean;
   onClose: () => void;
   onImportSingle: (input: ExpenseInput) => Promise<void>;
@@ -53,6 +59,7 @@ type ImportMode = 'single' | 'split';
 export function ReceiptScannerModal({
   visible,
   customCategories,
+  categorizationIndex,
   isSaving,
   onClose,
   onImportSingle,
@@ -67,6 +74,7 @@ export function ReceiptScannerModal({
       visible={visible}>
       {visible ? (
         <ReceiptScannerContent
+          categorizationIndex={categorizationIndex}
           customCategories={customCategories}
           isSaving={isSaving}
           onClose={onClose}
@@ -81,6 +89,7 @@ export function ReceiptScannerModal({
 
 function ReceiptScannerContent({
   customCategories,
+  categorizationIndex,
   isSaving,
   onClose,
   onImportSingle,
@@ -102,6 +111,8 @@ function ReceiptScannerContent({
   const [expenseTitle, setExpenseTitle] = useState('');
   const [singleCategoryId, setSingleCategoryId] = useState('groceries');
   const [itemCategories, setItemCategories] = useState<string[]>([]);
+  const [autoDetectedCategoriesCount, setAutoDetectedCategoriesCount] = useState(0);
+  const [isAutoSingleCategory, setIsAutoSingleCategory] = useState(false);
 
   const [showNewCategory, setShowNewCategory] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
@@ -158,13 +169,19 @@ function ReceiptScannerContent({
 
     try {
       const parsed = await fetchFiscalReceipt(result.data);
+      const categorized = categorizeFiscalReceipt(
+        parsed,
+        categorizationIndex ?? EMPTY_CATEGORIZATION_INDEX,
+      );
       if (Platform.OS !== 'web') {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       }
       setReceipt(parsed);
       setExpenseTitle(parsed.merchantName);
-      setSingleCategoryId('groceries');
-      setItemCategories(parsed.items.map(() => 'groceries'));
+      setSingleCategoryId(categorized.overallCategoryId);
+      setItemCategories(categorized.itemCategoryIds);
+      setAutoDetectedCategoriesCount(categorized.distinctCategoryCount);
+      setIsAutoSingleCategory(categorized.hasAutoMatch);
       setMode('single');
     } catch (error) {
       if (Platform.OS !== 'web') {
@@ -181,6 +198,8 @@ function ReceiptScannerContent({
     setScanError(null);
     setReceipt(null);
     setIsDuplicateInvoice(false);
+    setAutoDetectedCategoriesCount(0);
+    setIsAutoSingleCategory(false);
   };
 
   const assignAllItemsCategory = (categoryId: string) => {
@@ -233,6 +252,7 @@ function ReceiptScannerContent({
       const created = await onCreateCategory({ name: trimmed, color: newCategoryColor });
       if (mode === 'single') {
         setSingleCategoryId(created.id);
+        setIsAutoSingleCategory(false);
       }
       setNewCategoryName('');
       setShowNewCategory(false);
@@ -541,11 +561,54 @@ function ReceiptScannerContent({
           </Pressable>
         </View>
 
+        {mode === 'single' && autoDetectedCategoriesCount > 1 ? (
+          <View
+            style={[
+              styles.mixedBanner,
+              {
+                backgroundColor: theme.backgroundSelected,
+                borderColor: theme.borderStrong,
+              },
+            ]}>
+            <Text style={[styles.mixedBannerText, { color: theme.text }]}>
+              {text.receiptMixedCategoriesHint} ({autoDetectedCategoriesCount})
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setMode('split')}
+              style={({ pressed }) => [
+                styles.mixedBannerButton,
+                { backgroundColor: theme.primary },
+                pressed && styles.pressed,
+              ]}>
+              <Text style={[styles.mixedBannerButtonText, { color: theme.onPrimary }]}>
+                {text.receiptSwitchToSplitButton}
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
+
         <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
           <View style={styles.sectionHeaderRow}>
-            <Text style={[styles.sectionTitle, { color: theme.text }]}>
-              {mode === 'single' ? text.expenseCategoryLabel : text.receiptAssignAllLabel}
-            </Text>
+            <View style={styles.sectionTitleLeft}>
+              <Text style={[styles.sectionTitle, { color: theme.text }]}>
+                {mode === 'single' ? text.expenseCategoryLabel : text.receiptAssignAllLabel}
+              </Text>
+              {mode === 'single' && isAutoSingleCategory ? (
+                <View
+                  style={[
+                    styles.autoBadge,
+                    {
+                      backgroundColor: theme.backgroundSelected,
+                      borderColor: theme.borderStrong,
+                    },
+                  ]}>
+                  <Text style={[styles.autoBadgeText, { color: theme.primary }]}>
+                    {text.expenseCategoryAutoBadge}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
             <Pressable onPress={() => setShowNewCategory((prev) => !prev)}>
               <Text style={[styles.linkText, { color: theme.primary }]}>
                 + {text.expenseNewCategoryButton}
@@ -577,7 +640,10 @@ function ReceiptScannerContent({
                   return (
                     <Pressable
                       key={category.id}
-                      onPress={() => setSingleCategoryId(category.id)}
+                      onPress={() => {
+                        setSingleCategoryId(category.id);
+                        setIsAutoSingleCategory(false);
+                      }}
                       style={[
                         styles.categoryChip,
                         {
@@ -897,6 +963,35 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 10,
   },
+  sectionTitleLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  autoBadge: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  autoBadgeText: { fontSize: 11, fontWeight: '700' },
+  mixedBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  mixedBannerText: { flex: 1, fontSize: 13, fontWeight: '600' },
+  mixedBannerButton: {
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  mixedBannerButtonText: { fontSize: 12, fontWeight: '700' },
   sectionTitle: { fontSize: 14, fontWeight: '700' },
   linkText: { fontSize: 13, fontWeight: '700' },
   input: {

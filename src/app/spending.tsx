@@ -37,6 +37,7 @@ import {
 } from '@/storage/database';
 import { formatCreatedMeta } from '@/utils/author';
 import {
+  BUILT_IN_CATEGORIES,
   calculateBudgetProgress,
   formatMonthLabel,
   formatQuantity,
@@ -48,6 +49,7 @@ import {
   roundRsdAmount,
   shiftMonthKey,
 } from '@/utils/spending';
+import { buildCategorizationIndex } from '@/utils/expense-categorizer';
 
 export default function SpendingScreen() {
   const db = useSQLiteContext();
@@ -79,6 +81,14 @@ export default function SpendingScreen() {
   const [scannerModalVisible, setScannerModalVisible] = useState(false);
 
   const currentMonthKey = getMonthKey(new Date());
+
+  const categorizationIndex = useMemo(() => {
+    const validCategoryIds = new Set<string>([
+      ...BUILT_IN_CATEGORIES.map((category) => category.id),
+      ...customCategories.map((category) => category.id),
+    ]);
+    return buildCategorizationIndex(expenses, validCategoryIds);
+  }, [customCategories, expenses]);
 
   const dateLabels = useMemo(
     () => ({
@@ -920,6 +930,7 @@ export default function SpendingScreen() {
       </ScrollView>
 
       <ExpenseEditorModal
+        categorizationIndex={categorizationIndex}
         customCategories={customCategories}
         defaultMonthKey={selectedMonth}
         expense={editingExpense}
@@ -946,6 +957,7 @@ export default function SpendingScreen() {
       />
 
       <ReceiptScannerModal
+        categorizationIndex={categorizationIndex}
         customCategories={customCategories}
         isSaving={isSaving}
         onClose={() => setScannerModalVisible(false)}

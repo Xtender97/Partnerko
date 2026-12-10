@@ -263,6 +263,9 @@ export interface Translation {
   receiptSplitSummaryTitle: string;
   receiptImportButton: string;
   receiptImportSplitButton: string;
+  expenseCategoryAutoBadge: string;
+  receiptMixedCategoriesHint: string;
+  receiptSwitchToSplitButton: string;
   createdAddedPrefix: string;
   profileNameTitle: string;
   profileNameSubtitle: string;
@@ -566,6 +569,9 @@ export const translations: Record<Language, Translation> = {
     receiptSplitSummaryTitle: 'Zbir po kategorijama',
     receiptImportButton: 'Sačuvaj račun',
     receiptImportSplitButton: 'Sačuvaj po kategorijama',
+    expenseCategoryAutoBadge: 'Auto',
+    receiptMixedCategoriesHint: 'Prepoznato više kategorija',
+    receiptSwitchToSplitButton: 'Podeli po kategorijama',
     createdAddedPrefix: 'Dodato',
     profileNameTitle: 'Tvoje ime',
     profileNameSubtitle:
@@ -866,6 +872,9 @@ export const translations: Record<Language, Translation> = {
     receiptSplitSummaryTitle: 'Totals by category',
     receiptImportButton: 'Save receipt',
     receiptImportSplitButton: 'Save split expenses',
+    expenseCategoryAutoBadge: 'Auto',
+    receiptMixedCategoriesHint: 'Multiple categories detected',
+    receiptSwitchToSplitButton: 'Split by category',
     createdAddedPrefix: 'Added',
     profileNameTitle: 'Your name',
     profileNameSubtitle:
