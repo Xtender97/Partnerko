@@ -288,20 +288,12 @@ export default function SettingsScreen() {
               {driveMessage}
             </Text>
           ) : null}
-          <Text style={[styles.developmentNote, { color: theme.accent }]}>
-            {text.driveDevelopmentBuildNote}
-          </Text>
           <View style={[styles.localNote, { backgroundColor: theme.backgroundSelected }]}>
             <Text style={[styles.localTitle, { color: theme.primary }]}>{text.localTitle}</Text>
             <Text style={[styles.localDescription, { color: theme.textSecondary }]}>
               {text.localDescription}
             </Text>
           </View>
-          <Text style={[styles.requirementsTitle, { color: theme.text }]}>{text.driveSetupTitle}</Text>
-          <SetupStep number="1" text={text.driveSetupStepOne} />
-          <SetupStep number="2" text={text.driveSetupStepTwo} />
-          <SetupStep number="3" text={text.driveSetupStepThree} />
-          <SetupStep number="4" text={text.driveSetupStepFour} />
 
           {!driveConnection ? (
             <>
@@ -471,19 +463,6 @@ function LanguageOption({ label, selected, onPress }: LanguageOptionProps) {
   );
 }
 
-function SetupStep({ number, text }: { number: string; text: string }) {
-  const theme = useTheme();
-
-  return (
-    <View style={styles.setupStep}>
-      <View style={[styles.stepNumber, { backgroundColor: theme.backgroundSelected }]}>
-        <Text style={[styles.stepNumberText, { color: theme.primary }]}>{number}</Text>
-      </View>
-      <Text style={[styles.stepText, { color: theme.textSecondary }]}>{text}</Text>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   safeArea: { flex: 1 },
   content: {
@@ -519,17 +498,11 @@ const styles = StyleSheet.create({
   syncCopy: { flex: 1, gap: 3 },
   status: { fontSize: 12, fontWeight: '600' },
   driveDescription: { marginTop: 14 },
-  developmentNote: { fontSize: 13, lineHeight: 19, marginTop: 13, fontWeight: '600' },
   connectionNote: { borderRadius: 15, padding: 12, marginTop: 15, gap: 7 },
   fileId: { fontSize: 12, lineHeight: 17 },
   localNote: { borderRadius: 15, padding: 12, marginTop: 15 },
   localTitle: { fontSize: 13, fontWeight: '700', marginBottom: 3 },
   localDescription: { fontSize: 13, lineHeight: 18 },
-  requirementsTitle: { fontSize: 14, fontWeight: '700', marginTop: 19, marginBottom: 11 },
-  setupStep: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 10 },
-  stepNumber: { width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
-  stepNumberText: { fontSize: 12, fontWeight: '700' },
-  stepText: { flex: 1, fontSize: 13, lineHeight: 19, paddingTop: 1 },
   driveActionGroup: { marginTop: 18 },
   actionTitle: { fontSize: 14, fontWeight: '700' },
   driveInput: {

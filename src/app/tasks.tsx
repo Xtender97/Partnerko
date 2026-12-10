@@ -23,10 +23,14 @@ import { useTheme } from '@/hooks/use-theme';
 import { useAppPreferences } from '@/providers/app-preferences-provider';
 import { syncShoppingList } from '@/services/google-drive';
 import {
+  getAndroidExactTimingStatus,
   getNotificationStatus,
   notifyPartnerDevices,
   reconcileTaskReminders,
   registerForPushNotificationsAsync,
+  requestDisableBatteryOptimization,
+  requestExactAlarmPermission,
+  type AndroidExactTimingStatus,
   type NotificationPermissionState,
   type PartnerActivityEvent,
 } from '@/services/notifications';
@@ -78,6 +82,12 @@ export default function TasksScreen() {
     useState<NotificationPermissionState>('undetermined');
   const [canAskAgain, setCanAskAgain] = useState(true);
   const [isEnablingNotifications, setIsEnablingNotifications] = useState(false);
+  const [androidTiming, setAndroidTiming] = useState<AndroidExactTimingStatus>({
+    exactAlarm: 'unsupported',
+    canAskExactAlarm: false,
+    batteryOptimization: 'unsupported',
+  });
+  const [isFixingAndroidTiming, setIsFixingAndroidTiming] = useState(false);
 
   const syncInProgress = useRef(false);
   const syncRequested = useRef(false);
@@ -94,11 +104,16 @@ export default function TasksScreen() {
 
   const refreshPermissionStatus = useCallback(async () => {
     try {
-      const next = await getNotificationStatus();
+      const [next, timing] = await Promise.all([
+        getNotificationStatus(),
+        getAndroidExactTimingStatus(),
+      ]);
       setNotificationStatus(next.status);
       setCanAskAgain(next.canAskAgain);
+      setAndroidTiming(timing);
+      return next;
     } catch {
-      // Ignore permission check failures.
+      return null;
     }
   }, []);
 
@@ -147,13 +162,19 @@ export default function TasksScreen() {
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
-        void refreshPermissionStatus();
+        void refreshPermissionStatus().then((next) => {
+          if (next?.status === 'granted') {
+            void getTasks(db)
+              .then((loaded) => reconcileTaskReminders(loaded, language))
+              .catch(() => {});
+          }
+        });
       }
     });
     return () => {
       subscription.remove();
     };
-  }, [refreshPermissionStatus]);
+  }, [db, language, refreshPermissionStatus]);
 
   const syncTasks = useCallback(async () => {
     if (syncInProgress.current) {
@@ -303,6 +324,29 @@ export default function TasksScreen() {
     }
   };
 
+  const handleFixAndroidTiming = async () => {
+    if (isFixingAndroidTiming) {
+      return;
+    }
+
+    setIsFixingAndroidTiming(true);
+    try {
+      if (androidTiming.exactAlarm === 'denied') {
+        const result = await requestExactAlarmPermission();
+        if (result.status === 'granted') {
+          await reconcileTaskReminders(tasks, language);
+        }
+      } else if (androidTiming.batteryOptimization === 'restricted') {
+        await requestDisableBatteryOptimization();
+      }
+      await refreshPermissionStatus();
+    } catch (error) {
+      console.error('Failed to configure Android exact-time reminders.', error);
+    } finally {
+      setIsFixingAndroidTiming(false);
+    }
+  };
+
   const openNewTaskModal = () => {
     setEditingTask(null);
     setEditorVisible(true);
@@ -434,6 +478,24 @@ export default function TasksScreen() {
   const showPermissionBanner =
     notificationStatus !== 'granted' && notificationStatus !== 'unsupported';
   const showOpenSettings = notificationStatus === 'denied' && !canAskAgain;
+  const needsExactAlarm =
+    Platform.OS === 'android' &&
+    notificationStatus === 'granted' &&
+    androidTiming.exactAlarm === 'denied';
+  const needsBatteryExemption =
+    Platform.OS === 'android' &&
+    notificationStatus === 'granted' &&
+    androidTiming.batteryOptimization === 'restricted';
+  const showExactTimingBanner = needsExactAlarm || needsBatteryExemption;
+  const exactTimingSubtitle =
+    needsExactAlarm && needsBatteryExemption
+      ? text.tasksExactBannerBoth
+      : needsExactAlarm
+        ? text.tasksExactBannerAlarmOnly
+        : text.tasksExactBannerBatteryOnly;
+  const exactTimingPrimaryLabel = needsExactAlarm
+    ? text.notificationsExactAlarmsButton
+    : text.notificationsBatteryButton;
 
   return (
     <SafeAreaView
@@ -546,6 +608,55 @@ export default function TasksScreen() {
                 </Text>
               )}
             </Pressable>
+          </View>
+        ) : null}
+
+        {showExactTimingBanner ? (
+          <View
+            style={[
+              styles.permissionBanner,
+              { backgroundColor: theme.backgroundSelected, borderColor: theme.borderStrong },
+            ]}>
+            <View style={styles.permissionCopy}>
+              <Text style={[styles.permissionTitle, { color: theme.primary }]}>
+                {text.tasksExactBannerTitle}
+              </Text>
+              <Text style={[styles.permissionSubtitle, { color: theme.textSecondary }]}>
+                {exactTimingSubtitle}
+              </Text>
+            </View>
+            <View style={styles.bannerActions}>
+              <Pressable
+                accessibilityRole="button"
+                disabled={isFixingAndroidTiming}
+                onPress={() => void handleFixAndroidTiming()}
+                style={({ pressed }) => [
+                  styles.permissionButton,
+                  { backgroundColor: theme.primary },
+                  isFixingAndroidTiming && styles.disabled,
+                  pressed && styles.pressed,
+                ]}>
+                {isFixingAndroidTiming ? (
+                  <ActivityIndicator color={theme.onPrimary} size="small" />
+                ) : (
+                  <Text style={[styles.permissionButtonText, { color: theme.onPrimary }]}>
+                    {exactTimingPrimaryLabel}
+                  </Text>
+                )}
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => router.push('/settings')}
+                style={({ pressed }) => [
+                  styles.permissionSecondaryButton,
+                  { backgroundColor: theme.surface, borderColor: theme.border },
+                  pressed && styles.pressed,
+                ]}>
+                <Text style={[styles.permissionButtonText, { color: theme.primary }]}>
+                  {text.tasksExactBannerGuideButton}
+                </Text>
+              </Pressable>
+            </View>
           </View>
         ) : null}
 
@@ -917,6 +1028,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   permissionButtonText: { fontSize: 13, fontWeight: '700' },
+  bannerActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  permissionSecondaryButton: {
+    minHeight: 40,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   newTaskButton: {
     minHeight: 50,
     borderRadius: 18,

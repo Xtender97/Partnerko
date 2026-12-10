@@ -1,19 +1,23 @@
+import * as Battery from 'expo-battery';
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
+import * as IntentLauncher from 'expo-intent-launcher';
 import {
   AndroidImportance,
   SchedulableTriggerInputTypes,
   cancelScheduledNotificationAsync,
   getAllScheduledNotificationsAsync,
+  getExactAlarmPermissionsAsync,
   getExpoPushTokenAsync,
   getPermissionsAsync,
+  requestExactAlarmPermissionsAsync,
   requestPermissionsAsync,
   scheduleNotificationAsync,
   setNotificationChannelAsync,
   setNotificationHandler,
   type PermissionStatus,
 } from 'expo-notifications';
-import { Platform } from 'react-native';
+import { Linking, Platform } from 'react-native';
 
 import type { Language } from '@/constants/translations';
 import type { SharedDeviceRegistration } from '@/services/google-drive';
@@ -23,6 +27,15 @@ const EXPO_PUSH_ENDPOINT = 'https://exp.host/--/api/v2/push/send';
 const DEFAULT_CHANNEL_ID = 'default';
 const TASK_REMINDER_PREFIX = 'partnerko-task-';
 const MIN_REMINDER_LEAD_MS = 5_000;
+const ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS =
+  'android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS';
+const ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS =
+  'android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS';
+const ACTION_REQUEST_SCHEDULE_EXACT_ALARM = 'android.settings.REQUEST_SCHEDULE_EXACT_ALARM';
+
+function getAndroidPackageName(): string {
+  return Constants.expoConfig?.android?.package ?? 'com.partnerko.app';
+}
 
 export type PartnerActivityEvent =
   | {
@@ -35,10 +48,18 @@ export type PartnerActivityEvent =
     };
 
 export type NotificationPermissionState = 'granted' | 'denied' | 'undetermined' | 'unsupported';
+export type ExactAlarmPermissionState = 'granted' | 'denied' | 'unsupported';
+export type BatteryOptimizationState = 'unrestricted' | 'restricted' | 'unknown' | 'unsupported';
 
 export interface NotificationStatusResult {
   status: NotificationPermissionState;
   canAskAgain: boolean;
+}
+
+export interface AndroidExactTimingStatus {
+  exactAlarm: ExactAlarmPermissionState;
+  canAskExactAlarm: boolean;
+  batteryOptimization: BatteryOptimizationState;
 }
 
 export interface PushRegistrationResult extends NotificationStatusResult {
@@ -99,6 +120,124 @@ export async function getNotificationStatus(): Promise<NotificationStatusResult>
   return {
     status: mapPermissionStatus(permission.status),
     canAskAgain: permission.canAskAgain,
+  };
+}
+
+/**
+ * Checks whether Android currently allows exact alarms (`SCHEDULE_EXACT_ALARM`).
+ */
+export async function getExactAlarmStatus(): Promise<{
+  status: ExactAlarmPermissionState;
+  canAskAgain: boolean;
+}> {
+  if (Platform.OS !== 'android' || !Device.isDevice) {
+    return { status: 'unsupported', canAskAgain: false };
+  }
+
+  try {
+    const response = await getExactAlarmPermissionsAsync();
+    return {
+      status: response.granted ? 'granted' : 'denied',
+      canAskAgain: response.canAskAgain,
+    };
+  } catch {
+    return { status: 'denied', canAskAgain: false };
+  }
+}
+
+/**
+ * Opens the Android "Alarms & reminders" screen for Partnerko and returns updated status.
+ */
+export async function requestExactAlarmPermission(): Promise<{
+  status: ExactAlarmPermissionState;
+  canAskAgain: boolean;
+}> {
+  if (Platform.OS !== 'android' || !Device.isDevice) {
+    return { status: 'unsupported', canAskAgain: false };
+  }
+
+  try {
+    const response = await requestExactAlarmPermissionsAsync();
+    return {
+      status: response.granted ? 'granted' : 'denied',
+      canAskAgain: response.canAskAgain,
+    };
+  } catch {
+    try {
+      await IntentLauncher.startActivityAsync(ACTION_REQUEST_SCHEDULE_EXACT_ALARM, {
+        data: `package:${getAndroidPackageName()}`,
+      });
+    } catch {
+      await Linking.openSettings();
+    }
+    return await getExactAlarmStatus();
+  }
+}
+
+/**
+ * Checks whether Android battery optimization is currently restricting Partnerko.
+ * `isBatteryOptimizationEnabledAsync()` returns `true` when Android restricts background work.
+ */
+export async function getBatteryOptimizationStatus(): Promise<BatteryOptimizationState> {
+  if (Platform.OS !== 'android' || !Device.isDevice) {
+    return 'unsupported';
+  }
+
+  try {
+    const isOptimized = await Battery.isBatteryOptimizationEnabledAsync();
+    return isOptimized ? 'restricted' : 'unrestricted';
+  } catch {
+    return 'unknown';
+  }
+}
+
+/**
+ * Launches the Android system prompt or battery settings to exempt Partnerko from battery optimization.
+ */
+export async function requestDisableBatteryOptimization(): Promise<BatteryOptimizationState> {
+  if (Platform.OS !== 'android' || !Device.isDevice) {
+    return 'unsupported';
+  }
+
+  const current = await getBatteryOptimizationStatus();
+  if (current === 'unrestricted') {
+    return 'unrestricted';
+  }
+
+  try {
+    await IntentLauncher.startActivityAsync(ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, {
+      data: `package:${getAndroidPackageName()}`,
+    });
+  } catch {
+    try {
+      await IntentLauncher.startActivityAsync(ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+    } catch {
+      await Linking.openSettings();
+    }
+  }
+
+  return await getBatteryOptimizationStatus();
+}
+
+/**
+ * Opens Partnerko's system App Info settings page.
+ */
+export async function openAppSystemSettings(): Promise<void> {
+  await Linking.openSettings();
+}
+
+/**
+ * Reads both Android exact-alarm permission and battery-optimization exemption status.
+ */
+export async function getAndroidExactTimingStatus(): Promise<AndroidExactTimingStatus> {
+  const [exact, batteryOptimization] = await Promise.all([
+    getExactAlarmStatus(),
+    getBatteryOptimizationStatus(),
+  ]);
+  return {
+    exactAlarm: exact.status,
+    canAskExactAlarm: exact.canAskAgain,
+    batteryOptimization,
   };
 }
 
@@ -200,18 +339,25 @@ function getPushCategoryType(
 export async function reconcileTaskReminders(
   tasks: TaskItem[],
   language: Language,
-): Promise<{ scheduledCount: number; permissionGranted: boolean }> {
+): Promise<{
+  scheduledCount: number;
+  permissionGranted: boolean;
+  exactAlarmGranted: boolean;
+}> {
   if (Platform.OS === 'web') {
-    return { scheduledCount: 0, permissionGranted: false };
+    return { scheduledCount: 0, permissionGranted: false, exactAlarmGranted: false };
   }
 
   try {
     const permission = await getPermissionsAsync();
     if (permission.status !== 'granted') {
-      return { scheduledCount: 0, permissionGranted: false };
+      return { scheduledCount: 0, permissionGranted: false, exactAlarmGranted: false };
     }
 
     await ensureAndroidNotificationChannel();
+
+    const exactAlarm = await getExactAlarmStatus();
+    const exactAlarmGranted = Platform.OS !== 'android' || exactAlarm.status === 'granted';
 
     const nowThreshold = Date.now() + MIN_REMINDER_LEAD_MS;
     const desiredById = new Map<string, TaskItem & { remindAt: string }>();
@@ -245,7 +391,8 @@ export async function reconcileTaskReminders(
         data.remindAt === desired.remindAt &&
         data.title === desired.title &&
         data.language === language &&
-        data.delivery === 'alarmClock';
+        data.delivery === 'alarmClock' &&
+        data.exactAlarm === exactAlarmGranted;
 
       if (isMatching) {
         keptIdentifiers.add(request.identifier);
@@ -272,6 +419,7 @@ export async function reconcileTaskReminders(
             title: task.title,
             language,
             delivery: 'alarmClock',
+            exactAlarm: exactAlarmGranted,
           },
         },
         trigger: {
@@ -286,10 +434,11 @@ export async function reconcileTaskReminders(
     return {
       scheduledCount: desiredById.size,
       permissionGranted: true,
+      exactAlarmGranted,
     };
   } catch (error) {
     console.warn('Failed to reconcile local task reminders.', error);
-    return { scheduledCount: 0, permissionGranted: false };
+    return { scheduledCount: 0, permissionGranted: false, exactAlarmGranted: false };
   }
 }
 

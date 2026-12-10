@@ -37,12 +37,6 @@ export interface Translation {
   driveTitle: string;
   driveStatus: string;
   driveDescription: string;
-  driveSetupTitle: string;
-  driveSetupStepOne: string;
-  driveSetupStepTwo: string;
-  driveSetupStepThree: string;
-  driveSetupStepFour: string;
-  driveDevelopmentBuildNote: string;
   driveCreateTitle: string;
   driveCreateDescription: string;
   driveCreateButton: string;
@@ -91,6 +85,26 @@ export interface Translation {
   notificationsOpenSettingsButton: string;
   notificationsError: string;
   notificationsTaskSyncNote: string;
+  notificationsExactSectionTitle: string;
+  notificationsExactSectionSubtitle: string;
+  notificationsExactAlarmsTitle: string;
+  notificationsExactAlarmsGranted: string;
+  notificationsExactAlarmsDenied: string;
+  notificationsExactAlarmsGuide: string;
+  notificationsExactAlarmsButton: string;
+  notificationsBatteryTitle: string;
+  notificationsBatteryUnrestricted: string;
+  notificationsBatteryRestricted: string;
+  notificationsBatteryUnknown: string;
+  notificationsBatteryGuide: string;
+  notificationsBatteryButton: string;
+  notificationsBatteryOemHint: string;
+  notificationsOpenAppInfoButton: string;
+  tasksExactBannerTitle: string;
+  tasksExactBannerBoth: string;
+  tasksExactBannerAlarmOnly: string;
+  tasksExactBannerBatteryOnly: string;
+  tasksExactBannerGuideButton: string;
   tasksHeroTitle: string;
   tasksHeroSubtitle: string;
   tasksNewButton: string;
@@ -282,16 +296,6 @@ export const translations: Record<Language, Translation> = {
     driveStatus: 'Google Drive nije povezan',
     driveDescription:
       'Stavke se trenutno čuvaju na ovom telefonu. Za deljenje liste potreban je Google OAuth i pristup zajedničkom Drive fajlu.',
-    driveSetupTitle: 'Šta je potrebno za sinhronizaciju',
-    driveSetupStepOne:
-      'Napraviti Google Cloud projekat i uključiti Drive API i Google Picker API za Android.',
-    driveSetupStepTwo: 'Podesiti OAuth klijente za Android, iOS i veb aplikaciju.',
-    driveSetupStepThree:
-      'Dodati javne ID-jeve u EAS i .env.local, pa napraviti razvojnu verziju u oblaku.',
-    driveSetupStepFour:
-      'Povezati fajl, pozvati partnerov nalog i proveriti sinhronizaciju na oba telefona.',
-    driveDevelopmentBuildNote:
-      'Google prijava zahteva razvojnu verziju aplikacije i ne radi u Expo Go.',
     driveCreateTitle: 'Napravi zajednički fajl',
     driveCreateDescription:
       'Kreiraj Partnerko fajl u svom Drive-u. Možeš da pozoveš partnera nakon povezivanja.',
@@ -348,6 +352,36 @@ export const translations: Record<Language, Translation> = {
     notificationsError: 'Podešavanje obaveštenja nije uspelo.',
     notificationsTaskSyncNote:
       'Podsetnici za zadatke zakazuju se lokalno na ovom telefonu tek nakon sinhronizacije zadatka preko Drive-a.',
+    notificationsExactSectionTitle: 'Tačno vreme podsetnika',
+    notificationsExactSectionSubtitle:
+      'Na Android telefonima ove dve opcije omogućavaju da podsetnici i obaveštenja stignu tačno na vreme čak i kada je ekran ugašen.',
+    notificationsExactAlarmsTitle: 'Alarmi i podsetnici',
+    notificationsExactAlarmsGranted: 'Dozvoljeno — podsetnici koriste tačne alarme.',
+    notificationsExactAlarmsDenied: 'Nije dozvoljeno — Android može odložiti podsetnike.',
+    notificationsExactAlarmsGuide:
+      'Dodirni dugme ispod, zatim uključi opciju „Dozvoli podešavanje alarma i podsetnika“ za Partnerko.',
+    notificationsExactAlarmsButton: 'Dozvoli tačne alarme',
+    notificationsBatteryTitle: 'Optimizacija baterije',
+    notificationsBatteryUnrestricted:
+      'Neograničeno — aplikacija može slati obaveštenja u pozadini.',
+    notificationsBatteryRestricted:
+      'Ograničeno — Android može odložiti obaveštenja dok telefon miruje.',
+    notificationsBatteryUnknown:
+      'Proveri podešavanje baterije da obaveštenja ne bi kasnila.',
+    notificationsBatteryGuide:
+      'Dodirni dugme ispod i izaberi „Dozvoli“. Ako se otvore podešavanja telefona, izaberi Baterija → Neograničeno.',
+    notificationsBatteryButton: 'Isključi optimizaciju baterije',
+    notificationsBatteryOemHint:
+      'Na Samsung, Xiaomi i sličnim telefonima po potrebi otvori Podešavanja aplikacije → Baterija → Neograničeno.',
+    notificationsOpenAppInfoButton: 'Otvori podešavanja aplikacije',
+    tasksExactBannerTitle: 'Podesi tačno vreme podsetnika',
+    tasksExactBannerBoth:
+      'Da bi podsetnici stizali tačno na vreme, uključi „Alarme i podsetnike“ i isključi optimizaciju baterije.',
+    tasksExactBannerAlarmOnly:
+      'Dozvoli „Alarme i podsetnike“ da Android ne bi odlagao zakazane podsetnike.',
+    tasksExactBannerBatteryOnly:
+      'Isključi optimizaciju baterije da podsetnici i obaveštenja ne bi kasnili dok je ekran ugašen.',
+    tasksExactBannerGuideButton: 'Vodič u podešavanjima',
     tasksHeroTitle: 'Zajednički zadaci',
     tasksHeroSubtitle: 'Dogovori, obaveze i ponavljajući podsetnici za oba telefona.',
     tasksNewButton: 'Novi zadatak',
@@ -548,16 +582,6 @@ export const translations: Record<Language, Translation> = {
     driveStatus: 'Google Drive not connected',
     driveDescription:
       'Items are currently saved on this phone. Sharing the list requires Google OAuth and access to a shared Drive file.',
-    driveSetupTitle: 'What is needed for sync',
-    driveSetupStepOne:
-      'Create a Google Cloud project and enable the Drive API and Google Picker API for Android.',
-    driveSetupStepTwo: 'Configure OAuth clients for Android, iOS, and web.',
-    driveSetupStepThree:
-      'Add public client IDs to EAS and .env.local, then build the development app in the cloud.',
-    driveSetupStepFour:
-      'Connect the file, invite your partner’s account, and verify sync on both phones.',
-    driveDevelopmentBuildNote:
-      'Google sign-in requires a development build and does not work in Expo Go.',
     driveCreateTitle: 'Create a shared file',
     driveCreateDescription:
       'Create the Partnerko file in your Drive. You can invite your partner after connecting.',
@@ -613,6 +637,34 @@ export const translations: Record<Language, Translation> = {
     notificationsError: 'Could not configure notifications.',
     notificationsTaskSyncNote:
       'Task reminders are scheduled locally on each phone only after that phone syncs the task from Drive.',
+    notificationsExactSectionTitle: 'Exact-time reminders',
+    notificationsExactSectionSubtitle:
+      'On Android, these two settings ensure reminders and alerts arrive at the exact time even when the screen is off.',
+    notificationsExactAlarmsTitle: 'Alarms & reminders',
+    notificationsExactAlarmsGranted: 'Allowed — reminders use exact alarms.',
+    notificationsExactAlarmsDenied: 'Not allowed — Android may delay reminders.',
+    notificationsExactAlarmsGuide:
+      'Tap below, then turn on “Allow setting alarms and reminders” for Partnerko.',
+    notificationsExactAlarmsButton: 'Allow exact alarms',
+    notificationsBatteryTitle: 'Battery optimization',
+    notificationsBatteryUnrestricted: 'Unrestricted — background delivery is allowed.',
+    notificationsBatteryRestricted:
+      'Restricted — Android may delay notifications while asleep.',
+    notificationsBatteryUnknown: 'Check battery settings so notifications are not delayed.',
+    notificationsBatteryGuide:
+      'Tap below and choose Allow. If phone settings open instead, go to Battery → Unrestricted.',
+    notificationsBatteryButton: 'Disable battery optimization',
+    notificationsBatteryOemHint:
+      'On Samsung, Xiaomi, and similar phones, you can also check App info → Battery → Unrestricted.',
+    notificationsOpenAppInfoButton: 'Open Partnerko app info',
+    tasksExactBannerTitle: 'Enable exact-time reminders',
+    tasksExactBannerBoth:
+      'For on-time reminders, allow Alarms & reminders and disable battery optimization.',
+    tasksExactBannerAlarmOnly:
+      'Allow Alarms & reminders so Android does not delay scheduled reminders.',
+    tasksExactBannerBatteryOnly:
+      'Disable battery optimization so reminders and alerts are not delayed while the screen is off.',
+    tasksExactBannerGuideButton: 'View setup guide',
     tasksHeroTitle: 'Shared tasks',
     tasksHeroSubtitle: 'Chores, plans, and recurring reminders for both phones.',
     tasksNewButton: 'New task',
