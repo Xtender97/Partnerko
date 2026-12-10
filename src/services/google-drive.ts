@@ -4,18 +4,37 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import type { Language } from '@/constants/translations';
 import { reconcileTaskReminders } from '@/services/notifications';
 import {
+  applySyncedExpenseCategories,
+  applySyncedExpenses,
+  applySyncedMonthlyBudgets,
   applySyncedShoppingItems,
   applySyncedTasks,
   getDriveConnection,
+  getSyncableExpenseCategories,
+  getSyncableExpenses,
+  getSyncableMonthlyBudgets,
   getSyncableShoppingItems,
   getSyncableTasks,
   getTasks,
   type DriveConnection,
+  type SharedExpenseCategory,
+  type SharedExpenseItem,
+  type SharedMonthlyBudget,
   type SharedShoppingItem,
   type SharedTaskItem,
+  type SyncableExpenseCategory,
+  type SyncableExpenseItem,
+  type SyncableMonthlyBudget,
   type SyncableShoppingItem,
   type SyncableTaskItem,
 } from '@/storage/database';
+import { normalizeAuthorName } from '@/utils/author';
+import {
+  CUSTOM_CATEGORY_COLORS,
+  isValidMonthKey,
+  roundRsdAmount,
+  type ReceiptLineItem,
+} from '@/utils/spending';
 import { clampRecurrenceInterval } from '@/utils/tasks';
 
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
@@ -438,6 +457,9 @@ export interface LocalDeviceRegistrationInput {
 interface SharedShoppingFile {
   items: SharedShoppingItem[];
   tasks: SharedTaskItem[];
+  expenses: SharedExpenseItem[];
+  expenseCategories: SharedExpenseCategory[];
+  monthlyBudgets: SharedMonthlyBudget[];
   devices: SharedDeviceRegistration[];
 }
 
@@ -447,6 +469,10 @@ function isValidTimestamp(value: unknown): value is string {
 
 function isOptionalTimestamp(value: unknown): value is string | null | undefined {
   return value === null || value === undefined || isValidTimestamp(value);
+}
+
+function isOptionalAuthor(value: unknown): value is string | null | undefined {
+  return value === undefined || value === null || typeof value === 'string';
 }
 
 function parseSharedTasks(value: unknown): SharedTaskItem[] {
@@ -482,6 +508,7 @@ function parseSharedTasks(value: unknown): SharedTaskItem[] {
       ) ||
       !isOptionalTimestamp(task.completedAt) ||
       !isOptionalTimestamp(task.lastCompletedAt) ||
+      !isOptionalAuthor(task.createdBy) ||
       !isValidTimestamp(task.createdAt) ||
       !isValidTimestamp(task.updatedAt) ||
       !isOptionalTimestamp(task.deletedAt)
@@ -513,6 +540,7 @@ function parseSharedTasks(value: unknown): SharedTaskItem[] {
       recurrenceInterval,
       completedAt: task.completedAt ?? null,
       lastCompletedAt: task.lastCompletedAt ?? null,
+      createdBy: normalizeAuthorName(typeof task.createdBy === 'string' ? task.createdBy : null),
       createdAt: task.createdAt,
       updatedAt: task.updatedAt,
       deletedAt: task.deletedAt ?? null,
@@ -550,6 +578,194 @@ function parseSharedDevices(value: unknown): SharedDeviceRegistration[] {
   return devices;
 }
 
+function parseReceiptLineItems(value: unknown): ReceiptLineItem[] | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (!Array.isArray(value)) {
+    throw new Error('The shared Drive file contains an invalid receipt items list.');
+  }
+
+  const items: ReceiptLineItem[] = [];
+  for (const entry of value) {
+    if (
+      !isRecord(entry) ||
+      typeof entry.name !== 'string' ||
+      !entry.name.trim() ||
+      typeof entry.quantity !== 'number' ||
+      !Number.isFinite(entry.quantity) ||
+      entry.quantity <= 0 ||
+      typeof entry.unitPrice !== 'number' ||
+      !Number.isFinite(entry.unitPrice) ||
+      typeof entry.totalPrice !== 'number' ||
+      !Number.isFinite(entry.totalPrice) ||
+      !(entry.gtin === null || entry.gtin === undefined || typeof entry.gtin === 'string')
+    ) {
+      throw new Error('The shared Drive file contains an invalid receipt line item.');
+    }
+
+    items.push({
+      name: entry.name.trim(),
+      quantity: entry.quantity,
+      unitPrice: roundRsdAmount(entry.unitPrice),
+      totalPrice: roundRsdAmount(entry.totalPrice),
+      gtin: typeof entry.gtin === 'string' && entry.gtin.trim() ? entry.gtin.trim() : null,
+    });
+  }
+
+  return items.length > 0 ? items : null;
+}
+
+function parseSharedExpenses(value: unknown): SharedExpenseItem[] {
+  if (value === undefined) {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    throw new Error('The shared Drive file contains an unsupported expenses format.');
+  }
+
+  const ids = new Set<string>();
+  return value.map((expense): SharedExpenseItem => {
+    if (
+      !isRecord(expense) ||
+      typeof expense.id !== 'string' ||
+      !expense.id ||
+      typeof expense.title !== 'string' ||
+      typeof expense.amount !== 'number' ||
+      !Number.isFinite(expense.amount) ||
+      expense.amount <= 0 ||
+      typeof expense.categoryId !== 'string' ||
+      !expense.categoryId ||
+      !isValidTimestamp(expense.spentAt) ||
+      !(expense.notes === null || expense.notes === undefined || typeof expense.notes === 'string') ||
+      !(
+        expense.receiptInvoiceNumber === null ||
+        expense.receiptInvoiceNumber === undefined ||
+        typeof expense.receiptInvoiceNumber === 'string'
+      ) ||
+      !(
+        expense.receiptMerchant === null ||
+        expense.receiptMerchant === undefined ||
+        typeof expense.receiptMerchant === 'string'
+      ) ||
+      !isOptionalAuthor(expense.createdBy) ||
+      !isValidTimestamp(expense.createdAt) ||
+      !isValidTimestamp(expense.updatedAt) ||
+      !isOptionalTimestamp(expense.deletedAt)
+    ) {
+      throw new Error('The shared Drive file contains an invalid expense.');
+    }
+    if (ids.has(expense.id)) {
+      throw new Error('The shared Drive file contains duplicate expenses.');
+    }
+    ids.add(expense.id);
+
+    return {
+      id: expense.id,
+      title: expense.title,
+      amount: roundRsdAmount(expense.amount),
+      categoryId: expense.categoryId,
+      spentAt: expense.spentAt,
+      notes: expense.notes ?? null,
+      receiptInvoiceNumber: expense.receiptInvoiceNumber ?? null,
+      receiptMerchant: expense.receiptMerchant ?? null,
+      receiptItems: parseReceiptLineItems(expense.receiptItems),
+      createdBy: normalizeAuthorName(typeof expense.createdBy === 'string' ? expense.createdBy : null),
+      createdAt: expense.createdAt,
+      updatedAt: expense.updatedAt,
+      deletedAt: expense.deletedAt ?? null,
+    };
+  });
+}
+
+function parseSharedExpenseCategories(value: unknown): SharedExpenseCategory[] {
+  if (value === undefined) {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    throw new Error('The shared Drive file contains an unsupported categories format.');
+  }
+
+  const ids = new Set<string>();
+  return value.map((category): SharedExpenseCategory => {
+    if (
+      !isRecord(category) ||
+      typeof category.id !== 'string' ||
+      !category.id ||
+      typeof category.name !== 'string' ||
+      !category.name.trim() ||
+      typeof category.color !== 'string' ||
+      !isValidTimestamp(category.createdAt) ||
+      !isValidTimestamp(category.updatedAt) ||
+      !isOptionalTimestamp(category.deletedAt)
+    ) {
+      throw new Error('The shared Drive file contains an invalid expense category.');
+    }
+    if (ids.has(category.id)) {
+      throw new Error('The shared Drive file contains duplicate expense categories.');
+    }
+    ids.add(category.id);
+
+    return {
+      id: category.id,
+      name: category.name.trim(),
+      color: CUSTOM_CATEGORY_COLORS.includes(category.color)
+        ? category.color
+        : CUSTOM_CATEGORY_COLORS[0],
+      createdAt: category.createdAt,
+      updatedAt: category.updatedAt,
+      deletedAt: category.deletedAt ?? null,
+    };
+  });
+}
+
+function parseSharedMonthlyBudgets(value: unknown): SharedMonthlyBudget[] {
+  if (value === undefined) {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    throw new Error('The shared Drive file contains an unsupported budgets format.');
+  }
+
+  const ids = new Set<string>();
+  return value.map((budget): SharedMonthlyBudget => {
+    if (
+      !isRecord(budget) ||
+      typeof budget.id !== 'string' ||
+      !budget.id ||
+      typeof budget.month !== 'string' ||
+      !isValidMonthKey(budget.month) ||
+      !(
+        budget.categoryId === null ||
+        budget.categoryId === undefined ||
+        typeof budget.categoryId === 'string'
+      ) ||
+      typeof budget.amount !== 'number' ||
+      !Number.isFinite(budget.amount) ||
+      budget.amount <= 0 ||
+      !isValidTimestamp(budget.createdAt) ||
+      !isValidTimestamp(budget.updatedAt) ||
+      !isOptionalTimestamp(budget.deletedAt)
+    ) {
+      throw new Error('The shared Drive file contains an invalid monthly budget.');
+    }
+    if (ids.has(budget.id)) {
+      throw new Error('The shared Drive file contains duplicate monthly budgets.');
+    }
+    ids.add(budget.id);
+
+    return {
+      id: budget.id,
+      month: budget.month,
+      categoryId: budget.categoryId ?? null,
+      amount: roundRsdAmount(budget.amount),
+      createdAt: budget.createdAt,
+      updatedAt: budget.updatedAt,
+      deletedAt: budget.deletedAt ?? null,
+    };
+  });
+}
+
 function parseSharedShoppingFile(value: unknown): SharedShoppingFile {
   if (
     !isRecord(value) ||
@@ -566,6 +782,7 @@ function parseSharedShoppingFile(value: unknown): SharedShoppingFile {
       !isRecord(item) ||
       typeof item.id !== 'string' ||
       typeof item.name !== 'string' ||
+      !isOptionalAuthor(item.createdBy) ||
       !isValidTimestamp(item.createdAt) ||
       !isValidTimestamp(item.updatedAt) ||
       !(item.boughtAt === null || isValidTimestamp(item.boughtAt)) ||
@@ -581,6 +798,7 @@ function parseSharedShoppingFile(value: unknown): SharedShoppingFile {
     return {
       id: item.id,
       name: item.name,
+      createdBy: normalizeAuthorName(typeof item.createdBy === 'string' ? item.createdBy : null),
       createdAt: item.createdAt,
       updatedAt: item.updatedAt,
       boughtAt: item.boughtAt,
@@ -591,6 +809,9 @@ function parseSharedShoppingFile(value: unknown): SharedShoppingFile {
   return {
     items,
     tasks: parseSharedTasks(value.tasks),
+    expenses: parseSharedExpenses(value.expenses),
+    expenseCategories: parseSharedExpenseCategories(value.expenseCategories),
+    monthlyBudgets: parseSharedMonthlyBudgets(value.monthlyBudgets),
     devices: parseSharedDevices(value.devices),
   };
 }
@@ -636,6 +857,7 @@ function toSharedShoppingItem(item: SyncableShoppingItem): SharedShoppingItem {
   return {
     id: item.id,
     name: item.name,
+    createdBy: item.createdBy,
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
     boughtAt: item.boughtAt,
@@ -658,12 +880,14 @@ function chooseNewerShoppingItem(
 
   const firstValue = JSON.stringify([
     first.name,
+    first.createdBy,
     first.createdAt,
     first.boughtAt,
     first.deletedAt,
   ]);
   const secondValue = JSON.stringify([
     second.name,
+    second.createdBy,
     second.createdAt,
     second.boughtAt,
     second.deletedAt,
@@ -700,6 +924,7 @@ function toSharedTaskItem(task: SyncableTaskItem): SharedTaskItem {
     recurrenceInterval: task.recurrenceInterval,
     completedAt: task.completedAt,
     lastCompletedAt: task.lastCompletedAt,
+    createdBy: task.createdBy,
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
     deletedAt: task.deletedAt,
@@ -725,6 +950,7 @@ function chooseNewerTaskItem(first: SharedTaskItem, second: SharedTaskItem): Sha
     first.recurrenceInterval,
     first.completedAt,
     first.lastCompletedAt,
+    first.createdBy,
     first.createdAt,
     first.deletedAt,
   ]);
@@ -737,6 +963,7 @@ function chooseNewerTaskItem(first: SharedTaskItem, second: SharedTaskItem): Sha
     second.recurrenceInterval,
     second.completedAt,
     second.lastCompletedAt,
+    second.createdBy,
     second.createdAt,
     second.deletedAt,
   ]);
@@ -758,14 +985,208 @@ function mergeTaskItems(
   );
 }
 
+function toSharedExpenseItem(expense: SyncableExpenseItem): SharedExpenseItem {
+  return {
+    id: expense.id,
+    title: expense.title,
+    amount: expense.amount,
+    categoryId: expense.categoryId,
+    spentAt: expense.spentAt,
+    notes: expense.notes,
+    receiptInvoiceNumber: expense.receiptInvoiceNumber,
+    receiptMerchant: expense.receiptMerchant,
+    receiptItems: expense.receiptItems,
+    createdBy: expense.createdBy,
+    createdAt: expense.createdAt,
+    updatedAt: expense.updatedAt,
+    deletedAt: expense.deletedAt,
+  };
+}
+
+function chooseNewerExpenseItem(
+  first: SharedExpenseItem,
+  second: SharedExpenseItem,
+): SharedExpenseItem {
+  const firstTime = Date.parse(first.updatedAt);
+  const secondTime = Date.parse(second.updatedAt);
+  if (firstTime !== secondTime) {
+    return firstTime > secondTime ? first : second;
+  }
+  if (Boolean(first.deletedAt) !== Boolean(second.deletedAt)) {
+    return first.deletedAt ? first : second;
+  }
+
+  const firstValue = JSON.stringify([
+    first.title,
+    first.amount,
+    first.categoryId,
+    first.spentAt,
+    first.notes,
+    first.receiptInvoiceNumber,
+    first.receiptMerchant,
+    first.receiptItems,
+    first.createdBy,
+    first.createdAt,
+    first.deletedAt,
+  ]);
+  const secondValue = JSON.stringify([
+    second.title,
+    second.amount,
+    second.categoryId,
+    second.spentAt,
+    second.notes,
+    second.receiptInvoiceNumber,
+    second.receiptMerchant,
+    second.receiptItems,
+    second.createdBy,
+    second.createdAt,
+    second.deletedAt,
+  ]);
+  return firstValue >= secondValue ? first : second;
+}
+
+function mergeExpenseItems(
+  first: SharedExpenseItem[],
+  second: SharedExpenseItem[],
+): SharedExpenseItem[] {
+  const expensesById = new Map<string, SharedExpenseItem>();
+  for (const expense of [...first, ...second]) {
+    const existing = expensesById.get(expense.id);
+    expensesById.set(
+      expense.id,
+      existing ? chooseNewerExpenseItem(existing, expense) : expense,
+    );
+  }
+
+  return [...expensesById.values()].sort((firstItem, secondItem) =>
+    firstItem.id < secondItem.id ? -1 : firstItem.id > secondItem.id ? 1 : 0,
+  );
+}
+
+function toSharedExpenseCategory(category: SyncableExpenseCategory): SharedExpenseCategory {
+  return {
+    id: category.id,
+    name: category.name,
+    color: category.color,
+    createdAt: category.createdAt,
+    updatedAt: category.updatedAt,
+    deletedAt: category.deletedAt,
+  };
+}
+
+function chooseNewerExpenseCategory(
+  first: SharedExpenseCategory,
+  second: SharedExpenseCategory,
+): SharedExpenseCategory {
+  const firstTime = Date.parse(first.updatedAt);
+  const secondTime = Date.parse(second.updatedAt);
+  if (firstTime !== secondTime) {
+    return firstTime > secondTime ? first : second;
+  }
+  if (Boolean(first.deletedAt) !== Boolean(second.deletedAt)) {
+    return first.deletedAt ? first : second;
+  }
+
+  const firstValue = JSON.stringify([first.name, first.color, first.createdAt, first.deletedAt]);
+  const secondValue = JSON.stringify([
+    second.name,
+    second.color,
+    second.createdAt,
+    second.deletedAt,
+  ]);
+  return firstValue >= secondValue ? first : second;
+}
+
+function mergeExpenseCategories(
+  first: SharedExpenseCategory[],
+  second: SharedExpenseCategory[],
+): SharedExpenseCategory[] {
+  const categoriesById = new Map<string, SharedExpenseCategory>();
+  for (const category of [...first, ...second]) {
+    const existing = categoriesById.get(category.id);
+    categoriesById.set(
+      category.id,
+      existing ? chooseNewerExpenseCategory(existing, category) : category,
+    );
+  }
+
+  return [...categoriesById.values()].sort((firstItem, secondItem) =>
+    firstItem.id < secondItem.id ? -1 : firstItem.id > secondItem.id ? 1 : 0,
+  );
+}
+
+function toSharedMonthlyBudget(budget: SyncableMonthlyBudget): SharedMonthlyBudget {
+  return {
+    id: budget.id,
+    month: budget.month,
+    categoryId: budget.categoryId,
+    amount: budget.amount,
+    createdAt: budget.createdAt,
+    updatedAt: budget.updatedAt,
+    deletedAt: budget.deletedAt,
+  };
+}
+
+function chooseNewerMonthlyBudget(
+  first: SharedMonthlyBudget,
+  second: SharedMonthlyBudget,
+): SharedMonthlyBudget {
+  const firstTime = Date.parse(first.updatedAt);
+  const secondTime = Date.parse(second.updatedAt);
+  if (firstTime !== secondTime) {
+    return firstTime > secondTime ? first : second;
+  }
+  if (Boolean(first.deletedAt) !== Boolean(second.deletedAt)) {
+    return first.deletedAt ? first : second;
+  }
+
+  const firstValue = JSON.stringify([
+    first.month,
+    first.categoryId,
+    first.amount,
+    first.createdAt,
+    first.deletedAt,
+  ]);
+  const secondValue = JSON.stringify([
+    second.month,
+    second.categoryId,
+    second.amount,
+    second.createdAt,
+    second.deletedAt,
+  ]);
+  return firstValue >= secondValue ? first : second;
+}
+
+function mergeMonthlyBudgets(
+  first: SharedMonthlyBudget[],
+  second: SharedMonthlyBudget[],
+): SharedMonthlyBudget[] {
+  const budgetsById = new Map<string, SharedMonthlyBudget>();
+  for (const budget of [...first, ...second]) {
+    const existing = budgetsById.get(budget.id);
+    budgetsById.set(
+      budget.id,
+      existing ? chooseNewerMonthlyBudget(existing, budget) : budget,
+    );
+  }
+
+  return [...budgetsById.values()].sort((firstItem, secondItem) =>
+    firstItem.id < secondItem.id ? -1 : firstItem.id > secondItem.id ? 1 : 0,
+  );
+}
+
 function shoppingListContents(
   items: SharedShoppingItem[],
   devices: SharedDeviceRegistration[] = [],
   tasks: SharedTaskItem[] = [],
+  expenses: SharedExpenseItem[] = [],
+  expenseCategories: SharedExpenseCategory[] = [],
+  monthlyBudgets: SharedMonthlyBudget[] = [],
 ) {
   const normalizedItems = items.map((item) => ({
     id: item.id,
     name: item.name,
+    createdBy: item.createdBy,
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
     boughtAt: item.boughtAt,
@@ -777,6 +1198,9 @@ function shoppingListContents(
     schemaVersion: 1;
     items: SharedShoppingItem[];
     tasks?: SharedTaskItem[];
+    expenses?: SharedExpenseItem[];
+    expenseCategories?: SharedExpenseCategory[];
+    monthlyBudgets?: SharedMonthlyBudget[];
     devices?: SharedDeviceRegistration[];
   } = {
     app: 'Partnerko',
@@ -795,9 +1219,51 @@ function shoppingListContents(
       recurrenceInterval: task.recurrenceInterval,
       completedAt: task.completedAt,
       lastCompletedAt: task.lastCompletedAt,
+      createdBy: task.createdBy,
       createdAt: task.createdAt,
       updatedAt: task.updatedAt,
       deletedAt: task.deletedAt,
+    }));
+  }
+
+  if (expenses.length > 0) {
+    payload.expenses = expenses.map((expense) => ({
+      id: expense.id,
+      title: expense.title,
+      amount: roundRsdAmount(expense.amount),
+      categoryId: expense.categoryId,
+      spentAt: expense.spentAt,
+      notes: expense.notes,
+      receiptInvoiceNumber: expense.receiptInvoiceNumber,
+      receiptMerchant: expense.receiptMerchant,
+      receiptItems: expense.receiptItems,
+      createdBy: expense.createdBy,
+      createdAt: expense.createdAt,
+      updatedAt: expense.updatedAt,
+      deletedAt: expense.deletedAt,
+    }));
+  }
+
+  if (expenseCategories.length > 0) {
+    payload.expenseCategories = expenseCategories.map((category) => ({
+      id: category.id,
+      name: category.name,
+      color: category.color,
+      createdAt: category.createdAt,
+      updatedAt: category.updatedAt,
+      deletedAt: category.deletedAt,
+    }));
+  }
+
+  if (monthlyBudgets.length > 0) {
+    payload.monthlyBudgets = monthlyBudgets.map((budget) => ({
+      id: budget.id,
+      month: budget.month,
+      categoryId: budget.categoryId,
+      amount: roundRsdAmount(budget.amount),
+      createdAt: budget.createdAt,
+      updatedAt: budget.updatedAt,
+      deletedAt: budget.deletedAt,
     }));
   }
 
@@ -844,6 +1310,9 @@ async function writeSharedShoppingFile(
   items: SharedShoppingItem[],
   devices: SharedDeviceRegistration[],
   tasks: SharedTaskItem[],
+  expenses: SharedExpenseItem[],
+  expenseCategories: SharedExpenseCategory[],
+  monthlyBudgets: SharedMonthlyBudget[],
 ) {
   await driveRequest(
     access,
@@ -851,7 +1320,14 @@ async function writeSharedShoppingFile(
     {
       method: 'PATCH',
       contentType: 'application/json; charset=UTF-8',
-      body: shoppingListContents(items, devices, tasks),
+      body: shoppingListContents(
+        items,
+        devices,
+        tasks,
+        expenses,
+        expenseCategories,
+        monthlyBudgets,
+      ),
     },
   );
 }
@@ -882,6 +1358,9 @@ async function runSyncShoppingList(
   const access = await getDriveAccessForSync(connection);
   let itemsSnapshot = await getSyncableShoppingItems(db);
   let tasksSnapshot = await getSyncableTasks(db);
+  let expensesSnapshot = await getSyncableExpenses(db);
+  let categoriesSnapshot = await getSyncableExpenseCategories(db);
+  let budgetsSnapshot = await getSyncableMonthlyBudgets(db);
 
   for (let attempt = 0; attempt < MAX_SYNC_ATTEMPTS; attempt += 1) {
     const remoteFile = await readSharedShoppingFile(access, connection.fileId);
@@ -893,6 +1372,18 @@ async function runSyncShoppingList(
       tasksSnapshot.map(toSharedTaskItem),
       remoteFile.tasks,
     );
+    const mergedExpenses = mergeExpenseItems(
+      expensesSnapshot.map(toSharedExpenseItem),
+      remoteFile.expenses,
+    );
+    const mergedCategories = mergeExpenseCategories(
+      categoriesSnapshot.map(toSharedExpenseCategory),
+      remoteFile.expenseCategories,
+    );
+    const mergedBudgets = mergeMonthlyBudgets(
+      budgetsSnapshot.map(toSharedMonthlyBudget),
+      remoteFile.monthlyBudgets,
+    );
     const mergedDevices = mergeSharedDevices(
       remoteFile.devices,
       options?.localDevice,
@@ -900,28 +1391,51 @@ async function runSyncShoppingList(
     );
     let confirmedFile = remoteFile;
 
-    if (
-      shoppingListContents(mergedItems, mergedDevices, mergedTasks) !==
-      shoppingListContents(remoteFile.items, remoteFile.devices, remoteFile.tasks)
-    ) {
+    const mergedPayload = shoppingListContents(
+      mergedItems,
+      mergedDevices,
+      mergedTasks,
+      mergedExpenses,
+      mergedCategories,
+      mergedBudgets,
+    );
+    const remotePayload = shoppingListContents(
+      remoteFile.items,
+      remoteFile.devices,
+      remoteFile.tasks,
+      remoteFile.expenses,
+      remoteFile.expenseCategories,
+      remoteFile.monthlyBudgets,
+    );
+
+    if (mergedPayload !== remotePayload) {
       await writeSharedShoppingFile(
         access,
         connection.fileId,
         mergedItems,
         mergedDevices,
         mergedTasks,
+        mergedExpenses,
+        mergedCategories,
+        mergedBudgets,
       );
       confirmedFile = await readSharedShoppingFile(access, connection.fileId);
       if (
-        shoppingListContents(mergedItems, mergedDevices, mergedTasks) !==
+        mergedPayload !==
         shoppingListContents(
           confirmedFile.items,
           confirmedFile.devices,
           confirmedFile.tasks,
+          confirmedFile.expenses,
+          confirmedFile.expenseCategories,
+          confirmedFile.monthlyBudgets,
         )
       ) {
         itemsSnapshot = await getSyncableShoppingItems(db);
         tasksSnapshot = await getSyncableTasks(db);
+        expensesSnapshot = await getSyncableExpenses(db);
+        categoriesSnapshot = await getSyncableExpenseCategories(db);
+        budgetsSnapshot = await getSyncableMonthlyBudgets(db);
         continue;
       }
     }
@@ -936,7 +1450,28 @@ async function runSyncShoppingList(
       tasksSnapshot,
       confirmedFile.tasks,
     );
-    if (!hasPendingItems && !hasPendingTasks) {
+    const hasPendingExpenses = await applySyncedExpenses(
+      db,
+      expensesSnapshot,
+      confirmedFile.expenses,
+    );
+    const hasPendingCategories = await applySyncedExpenseCategories(
+      db,
+      categoriesSnapshot,
+      confirmedFile.expenseCategories,
+    );
+    const hasPendingBudgets = await applySyncedMonthlyBudgets(
+      db,
+      budgetsSnapshot,
+      confirmedFile.monthlyBudgets,
+    );
+    if (
+      !hasPendingItems &&
+      !hasPendingTasks &&
+      !hasPendingExpenses &&
+      !hasPendingCategories &&
+      !hasPendingBudgets
+    ) {
       const currentTasks = await getTasks(db);
       void reconcileTaskReminders(
         currentTasks,
@@ -954,6 +1489,7 @@ async function runSyncShoppingList(
       return {
         itemCount: confirmedFile.items.filter((item) => !item.deletedAt).length,
         taskCount: confirmedFile.tasks.filter((task) => !task.deletedAt).length,
+        expenseCount: confirmedFile.expenses.filter((expense) => !expense.deletedAt).length,
         syncedAt: new Date().toISOString(),
         partnerDevices,
       };
@@ -961,6 +1497,9 @@ async function runSyncShoppingList(
 
     itemsSnapshot = await getSyncableShoppingItems(db);
     tasksSnapshot = await getSyncableTasks(db);
+    expensesSnapshot = await getSyncableExpenses(db);
+    categoriesSnapshot = await getSyncableExpenseCategories(db);
+    budgetsSnapshot = await getSyncableMonthlyBudgets(db);
   }
 
   throw new Error(

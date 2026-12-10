@@ -3,6 +3,7 @@ export type Language = 'sr' | 'en';
 export interface Translation {
   navShopping: string;
   navTasks: string;
+  navSpending: string;
   navSettings: string;
   brand: string;
   heroTitle: string;
@@ -151,12 +152,101 @@ export interface Translation {
   taskCancelButton: string;
   taskDeleteButton: string;
   taskDoneButton: string;
+  spendingHeroTitle: string;
+  spendingHeroSubtitle: string;
+  spendingScanReceiptButton: string;
+  spendingAddButton: string;
+  spendingMonthTotalLabel: string;
+  spendingBudgetRemainingLabel: string;
+  spendingBudgetOverLabel: string;
+  spendingBudgetUnset: string;
+  spendingSetBudgetButton: string;
+  spendingEditBudgetButton: string;
+  spendingCategoriesTitle: string;
+  spendingAllCategoriesFilter: string;
+  spendingFilterClear: string;
+  spendingNoExpensesTitle: string;
+  spendingNoExpensesSubtitle: string;
+  spendingLoadError: string;
+  spendingSaveError: string;
+  spendingSyncDisconnected: string;
+  spendingSyncCompleted: string;
+  spendingSyncFailed: string;
+  spendingReceiptItemsCount: string;
+  spendingShowItems: string;
+  spendingHideItems: string;
+  spendingRemoveAccessibility: string;
+  spendingJumpCurrentMonth: string;
+  expenseEditorNewTitle: string;
+  expenseEditorEditTitle: string;
+  expenseAmountLabel: string;
+  expenseAmountPlaceholder: string;
+  expenseAmountRequiredError: string;
+  expenseTitleLabel: string;
+  expenseTitlePlaceholder: string;
+  expenseTitleRequiredError: string;
+  expenseCategoryLabel: string;
+  expenseNewCategoryButton: string;
+  expenseNewCategoryPlaceholder: string;
+  expenseCreateCategoryButton: string;
+  expenseDateLabel: string;
+  expenseTodayPreset: string;
+  expenseYesterdayPreset: string;
+  expensePickDateButton: string;
+  expenseNotesLabel: string;
+  expenseNotesPlaceholder: string;
+  expenseReceiptLinkedLabel: string;
+  expenseFullReceiptTitle: string;
+  expenseReceiptWhole: string;
+  expenseReceiptThisPart: string;
+  expenseReceiptTotalLabel: string;
+  expenseDeleteButton: string;
+  budgetEditorTitle: string;
+  budgetTotalLabel: string;
+  budgetTotalPlaceholder: string;
+  budgetCategoryLimitsTitle: string;
+  budgetCategoryPlaceholder: string;
+  budgetMonthIndependentNote: string;
+  budgetClearHint: string;
+  receiptScannerTitle: string;
+  receiptScannerSubtitle: string;
+  receiptPermissionPrompt: string;
+  receiptPermissionButton: string;
+  receiptPermissionDenied: string;
+  receiptOpenSettingsButton: string;
+  receiptWebUnsupported: string;
+  receiptTorchOn: string;
+  receiptTorchOff: string;
+  receiptLoading: string;
+  receiptInvalidQrError: string;
+  receiptNetworkError: string;
+  receiptInvalidPayloadError: string;
+  receiptNoItemsError: string;
+  receiptScanAgainButton: string;
+  receiptReviewTitle: string;
+  receiptDuplicateWarning: string;
+  receiptInvoiceLabel: string;
+  receiptModeOneExpense: string;
+  receiptModeSplitCategory: string;
+  receiptAssignAllLabel: string;
+  receiptLineItemsTitle: string;
+  receiptSplitSummaryTitle: string;
+  receiptImportButton: string;
+  receiptImportSplitButton: string;
+  createdAddedPrefix: string;
+  profileNameTitle: string;
+  profileNameSubtitle: string;
+  profileNamePlaceholder: string;
+  profileNameSaveButton: string;
+  profileNameSavedMessage: string;
+  profileNameSaveError: string;
 }
 
 export const translations: Record<Language, Translation> = {
   sr: {
     navShopping: 'Lista',
     navTasks: 'Zadaci',
+    navSpending: 'Troškovi',
     navSettings: 'Podešavanja',
     brand: 'PARTNERKO',
     heroTitle: 'Šta nam treba?',
@@ -324,10 +414,105 @@ export const translations: Record<Language, Translation> = {
     taskCancelButton: 'Otkaži',
     taskDeleteButton: 'Obriši zadatak',
     taskDoneButton: 'Gotovo',
+    spendingHeroTitle: 'Zajednički troškovi',
+    spendingHeroSubtitle: 'Praćenje potrošnje, mesečnih budžeta i fiskalnih računa.',
+    spendingScanReceiptButton: 'Skeniraj račun',
+    spendingAddButton: 'Dodaj trošak',
+    spendingMonthTotalLabel: 'Potrošeno ovog meseca',
+    spendingBudgetRemainingLabel: 'Preostalo od budžeta',
+    spendingBudgetOverLabel: 'Prekoračeno za',
+    spendingBudgetUnset: 'Budžet za ovaj mesec nije postavljen.',
+    spendingSetBudgetButton: 'Postavi budžet',
+    spendingEditBudgetButton: 'Izmeni budžet',
+    spendingCategoriesTitle: 'Po kategorijama',
+    spendingAllCategoriesFilter: 'Sve',
+    spendingFilterClear: 'Prikaži sve',
+    spendingNoExpensesTitle: 'Nema troškova za ovaj mesec',
+    spendingNoExpensesSubtitle: 'Dodaj trošak ručno ili skeniraj QR kod sa fiskalnog računa.',
+    spendingLoadError: 'Troškovi nisu mogli da se učitaju. Pokušajte ponovo.',
+    spendingSaveError: 'Trošak nije sačuvan. Pokušajte ponovo.',
+    spendingSyncDisconnected:
+      'Troškovi i budžeti se čuvaju samo na ovom telefonu. Poveži Drive u podešavanjima da bi ih delili.',
+    spendingSyncCompleted: 'Troškovi i budžeti su sinhronizovani.',
+    spendingSyncFailed: 'Sinhronizacija troškova nije uspela. Izmene su sačuvane na ovom telefonu.',
+    spendingReceiptItemsCount: 'stavki sa računa',
+    spendingShowItems: 'Prikaži stavke',
+    spendingHideItems: 'Sakrij stavke',
+    spendingRemoveAccessibility: 'Obriši trošak',
+    spendingJumpCurrentMonth: 'Ovaj mesec',
+    expenseEditorNewTitle: 'Novi trošak',
+    expenseEditorEditTitle: 'Izmeni trošak',
+    expenseAmountLabel: 'Iznos (RSD)',
+    expenseAmountPlaceholder: 'Npr. 1250',
+    expenseAmountRequiredError: 'Unesi ispravan iznos veći od 0.',
+    expenseTitleLabel: 'Naziv ili prodavnica',
+    expenseTitlePlaceholder: 'Npr. Maxi nabavka ili Infostan',
+    expenseTitleRequiredError: 'Unesi naziv troška.',
+    expenseCategoryLabel: 'Kategorija',
+    expenseNewCategoryButton: 'Nova kategorija',
+    expenseNewCategoryPlaceholder: 'Naziv kategorije',
+    expenseCreateCategoryButton: 'Dodaj kategoriju',
+    expenseDateLabel: 'Datum',
+    expenseTodayPreset: 'Danas',
+    expenseYesterdayPreset: 'Juče',
+    expensePickDateButton: 'Izaberi datum',
+    expenseNotesLabel: 'Napomena (opciono)',
+    expenseNotesPlaceholder: 'Dodatni detalji…',
+    expenseReceiptLinkedLabel: 'Povezan fiskalni račun',
+    expenseFullReceiptTitle: 'Fiskalni račun',
+    expenseReceiptWhole: 'Ceo račun',
+    expenseReceiptThisPart: 'Ovaj trošak',
+    expenseReceiptTotalLabel: 'Ukupno',
+    expenseDeleteButton: 'Obriši trošak',
+    budgetEditorTitle: 'Budžet za mesec',
+    budgetTotalLabel: 'Ukupan mesečni budžet (RSD)',
+    budgetTotalPlaceholder: 'Npr. 85000',
+    budgetCategoryLimitsTitle: 'Opcioni limiti po kategorijama',
+    budgetCategoryPlaceholder: 'Bez limita',
+    budgetMonthIndependentNote:
+      'Budžet se podešava posebno za izabrani mesec i ne kopira se automatski u druge mesece.',
+    budgetClearHint: 'Ostavi prazno za uklanjanje limita.',
+    receiptScannerTitle: 'Skeniraj fiskalni račun',
+    receiptScannerSubtitle: 'Usmeri kameru na QR kod sa srpskog fiskalnog računa.',
+    receiptPermissionPrompt: 'Partnerku treba pristup kameri da bi skenirao QR kod sa računa.',
+    receiptPermissionButton: 'Dozvoli kameru',
+    receiptPermissionDenied:
+      'Pristup kameri je odbijen. Omogući kameru u podešavanjima telefona da skeniraš račune.',
+    receiptOpenSettingsButton: 'Otvori podešavanja',
+    receiptWebUnsupported:
+      'Skeniranje QR koda kamerom dostupno je u mobilnoj aplikaciji (Android / iOS).',
+    receiptTorchOn: 'Blic uključen',
+    receiptTorchOff: 'Blic',
+    receiptLoading: 'Proveravam račun kod Poreske uprave…',
+    receiptInvalidQrError: 'Ovaj QR kod nije link srpskog fiskalnog računa (suf.purs.gov.rs).',
+    receiptNetworkError:
+      'Provera računa nije uspela. Proveri internet konekciju i pokušaj ponovo.',
+    receiptInvalidPayloadError: 'Poreska uprava nije vratila validan račun za ovaj QR kod.',
+    receiptNoItemsError: 'Na ovom računu nisu pronađene pojedinačne stavke.',
+    receiptScanAgainButton: 'Skeniraj ponovo',
+    receiptReviewTitle: 'Pregled računa',
+    receiptDuplicateWarning: 'Račun sa ovim brojem je već zabeležen u troškovima.',
+    receiptInvoiceLabel: 'Broj računa',
+    receiptModeOneExpense: 'Kao jedan trošak',
+    receiptModeSplitCategory: 'Podeli po kategorijama',
+    receiptAssignAllLabel: 'Dodeli svim stavkama:',
+    receiptLineItemsTitle: 'Stavke sa računa',
+    receiptSplitSummaryTitle: 'Zbir po kategorijama',
+    receiptImportButton: 'Sačuvaj račun',
+    receiptImportSplitButton: 'Sačuvaj po kategorijama',
+    createdAddedPrefix: 'Dodato',
+    profileNameTitle: 'Tvoje ime',
+    profileNameSubtitle:
+      'Prikazuje se na stavkama, zadacima i troškovima koje dodaš. Ako je prazno, koristi se ime sa Google naloga.',
+    profileNamePlaceholder: 'npr. Milan',
+    profileNameSaveButton: 'Sačuvaj ime',
+    profileNameSavedMessage: 'Ime je sačuvano za nove stavke.',
+    profileNameSaveError: 'Nije moguće sačuvati ime.',
   },
   en: {
     navShopping: 'List',
     navTasks: 'Tasks',
+    navSpending: 'Spending',
     navSettings: 'Settings',
     brand: 'PARTNERKO',
     heroTitle: 'What do we need?',
@@ -494,5 +679,100 @@ export const translations: Record<Language, Translation> = {
     taskCancelButton: 'Cancel',
     taskDeleteButton: 'Delete task',
     taskDoneButton: 'Done',
+    spendingHeroTitle: 'Shared spending',
+    spendingHeroSubtitle: 'Track household expenses, monthly budgets, and fiscal receipts.',
+    spendingScanReceiptButton: 'Scan receipt',
+    spendingAddButton: 'Add expense',
+    spendingMonthTotalLabel: 'Spent this month',
+    spendingBudgetRemainingLabel: 'Left in budget',
+    spendingBudgetOverLabel: 'Over budget by',
+    spendingBudgetUnset: 'No budget set for this month yet.',
+    spendingSetBudgetButton: 'Set budget',
+    spendingEditBudgetButton: 'Edit budget',
+    spendingCategoriesTitle: 'By category',
+    spendingAllCategoriesFilter: 'All',
+    spendingFilterClear: 'Show all',
+    spendingNoExpensesTitle: 'No expenses for this month',
+    spendingNoExpensesSubtitle: 'Add an expense manually or scan a fiscal receipt QR code.',
+    spendingLoadError: 'Could not load expenses. Please try again.',
+    spendingSaveError: 'Could not save expense. Please try again.',
+    spendingSyncDisconnected:
+      'Expenses and budgets are only saved on this phone. Connect Drive in Settings to share them.',
+    spendingSyncCompleted: 'Expenses and budgets are up to date.',
+    spendingSyncFailed: 'Expense sync failed. Your changes are saved on this phone.',
+    spendingReceiptItemsCount: 'receipt items',
+    spendingShowItems: 'Show items',
+    spendingHideItems: 'Hide items',
+    spendingRemoveAccessibility: 'Delete expense',
+    spendingJumpCurrentMonth: 'This month',
+    expenseEditorNewTitle: 'New expense',
+    expenseEditorEditTitle: 'Edit expense',
+    expenseAmountLabel: 'Amount (RSD)',
+    expenseAmountPlaceholder: 'e.g. 1250',
+    expenseAmountRequiredError: 'Enter a valid amount greater than 0.',
+    expenseTitleLabel: 'Title or merchant',
+    expenseTitlePlaceholder: 'e.g. Maxi groceries or electricity bill',
+    expenseTitleRequiredError: 'Enter an expense title.',
+    expenseCategoryLabel: 'Category',
+    expenseNewCategoryButton: 'New category',
+    expenseNewCategoryPlaceholder: 'Category name',
+    expenseCreateCategoryButton: 'Add category',
+    expenseDateLabel: 'Date',
+    expenseTodayPreset: 'Today',
+    expenseYesterdayPreset: 'Yesterday',
+    expensePickDateButton: 'Pick date',
+    expenseNotesLabel: 'Notes (optional)',
+    expenseNotesPlaceholder: 'Extra details…',
+    expenseReceiptLinkedLabel: 'Linked fiscal receipt',
+    expenseFullReceiptTitle: 'Fiscal receipt',
+    expenseReceiptWhole: 'Full receipt',
+    expenseReceiptThisPart: 'This expense',
+    expenseReceiptTotalLabel: 'Total',
+    expenseDeleteButton: 'Delete expense',
+    budgetEditorTitle: 'Monthly budget',
+    budgetTotalLabel: 'Total household budget (RSD)',
+    budgetTotalPlaceholder: 'e.g. 85000',
+    budgetCategoryLimitsTitle: 'Optional per-category limits',
+    budgetCategoryPlaceholder: 'No limit',
+    budgetMonthIndependentNote:
+      'Budgets are set independently for the selected month and do not carry over automatically.',
+    budgetClearHint: 'Leave empty to remove a limit.',
+    receiptScannerTitle: 'Scan fiscal receipt',
+    receiptScannerSubtitle: 'Point the camera at the QR code on a Serbian fiscal receipt.',
+    receiptPermissionPrompt: 'Partnerko needs camera access to scan receipt QR codes.',
+    receiptPermissionButton: 'Allow camera',
+    receiptPermissionDenied:
+      'Camera access was denied. Enable camera access in phone settings to scan receipts.',
+    receiptOpenSettingsButton: 'Open settings',
+    receiptWebUnsupported:
+      'Camera QR scanning is available in the mobile app build (Android / iOS).',
+    receiptTorchOn: 'Flash on',
+    receiptTorchOff: 'Flash',
+    receiptLoading: 'Verifying receipt with Tax Authority…',
+    receiptInvalidQrError:
+      'This QR code is not a Serbian fiscal receipt link (suf.purs.gov.rs).',
+    receiptNetworkError:
+      'Could not verify this receipt. Check your internet connection and try again.',
+    receiptInvalidPayloadError: 'Tax Authority did not return a valid receipt for this QR code.',
+    receiptNoItemsError: 'No itemized lines were found on this receipt.',
+    receiptScanAgainButton: 'Scan again',
+    receiptReviewTitle: 'Review receipt',
+    receiptDuplicateWarning: 'A receipt with this invoice number is already recorded.',
+    receiptInvoiceLabel: 'Invoice',
+    receiptModeOneExpense: 'One expense',
+    receiptModeSplitCategory: 'Split by category',
+    receiptAssignAllLabel: 'Assign all items:',
+    receiptLineItemsTitle: 'Receipt items',
+    receiptSplitSummaryTitle: 'Totals by category',
+    receiptImportButton: 'Save receipt',
+    receiptImportSplitButton: 'Save split expenses',
+    createdAddedPrefix: 'Added',
+    profileNameTitle: 'Your name',
+    profileNameSubtitle:
+      'Shown on shopping items, tasks, and expenses you create. Leave blank to use your Google account name.',
+    profileNamePlaceholder: 'e.g. Milan',
+    profileNameSaveButton: 'Save name',
+    profileNameSavedMessage: 'Name saved for new items.',
+    profileNameSaveError: 'Could not save your name.',
   },
 } as const;

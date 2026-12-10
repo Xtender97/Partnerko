@@ -20,7 +20,8 @@ import { useSQLiteContext } from 'expo-sqlite';
 
 import { useTheme } from '@/hooks/use-theme';
 import { useAppPreferences } from '@/providers/app-preferences-provider';
-import type { Translation } from '@/constants/translations';
+import type { Language, Translation } from '@/constants/translations';
+import { formatCreatedMeta } from '@/utils/author';
 import {
   addShoppingItem,
   getDriveConnection,
@@ -228,6 +229,20 @@ export default function ShoppingListScreen() {
     [boughtSections],
   );
   const hasVisibleItems = activeItems.length > 0 || visibleBoughtCount > 0;
+  const createdMetaLabels = useMemo(
+    () => ({
+      today: text.tasksDateToday,
+      tomorrow: text.tasksDateTomorrow,
+      yesterday: text.tasksDateYesterday,
+      addedPrefix: text.createdAddedPrefix,
+    }),
+    [
+      text.createdAddedPrefix,
+      text.tasksDateToday,
+      text.tasksDateTomorrow,
+      text.tasksDateYesterday,
+    ],
+  );
 
   const triggerLightHaptic = () => {
     if (Platform.OS !== 'web') {
@@ -444,8 +459,10 @@ export default function ShoppingListScreen() {
             <View style={styles.itemsList}>
               {activeItems.map((item) => (
                 <ShoppingItemRow
+                  createdMetaLabels={createdMetaLabels}
                   item={item}
                   key={item.id}
+                  language={language}
                   onRemove={handleRemove}
                   onToggleBought={handleToggleBought}
                   text={text}
@@ -486,8 +503,10 @@ export default function ShoppingListScreen() {
                     <View style={styles.itemsList}>
                       {section.items.map((item) => (
                         <ShoppingItemRow
+                          createdMetaLabels={createdMetaLabels}
                           item={item}
                           key={item.id}
+                          language={language}
                           onRemove={handleRemove}
                           onToggleBought={handleToggleBought}
                           text={text}
@@ -507,14 +526,34 @@ export default function ShoppingListScreen() {
 
 interface ShoppingItemRowProps {
   item: ShoppingItem;
+  language: Language;
+  createdMetaLabels: {
+    today: string;
+    tomorrow: string;
+    yesterday: string;
+    addedPrefix: string;
+  };
   onToggleBought: (item: ShoppingItem) => void;
   onRemove: (id: string) => void;
   text: Translation;
 }
 
-function ShoppingItemRow({ item, onToggleBought, onRemove, text }: ShoppingItemRowProps) {
+function ShoppingItemRow({
+  item,
+  language,
+  createdMetaLabels,
+  onToggleBought,
+  onRemove,
+  text,
+}: ShoppingItemRowProps) {
   const theme = useTheme();
   const isBought = Boolean(item.boughtAt);
+  const createdMeta = formatCreatedMeta(
+    item.createdBy,
+    item.createdAt,
+    language,
+    createdMetaLabels,
+  );
 
   return (
     <View style={[styles.itemCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
@@ -538,15 +577,22 @@ function ShoppingItemRow({ item, onToggleBought, onRemove, text }: ShoppingItemR
             />
           ) : null}
         </View>
-        <Text
-          numberOfLines={2}
-          style={[
-            styles.itemName,
-            { color: isBought ? theme.textMuted : theme.text },
-            isBought && styles.itemNameBought,
-          ]}>
-          {item.name}
-        </Text>
+        <View style={styles.itemTextColumn}>
+          <Text
+            numberOfLines={2}
+            style={[
+              styles.itemName,
+              { color: isBought ? theme.textMuted : theme.text },
+              isBought && styles.itemNameBought,
+            ]}>
+            {item.name}
+          </Text>
+          {createdMeta ? (
+            <Text numberOfLines={1} style={[styles.itemCreatedMeta, { color: theme.textMuted }]}>
+              {createdMeta}
+            </Text>
+          ) : null}
+        </View>
       </Pressable>
       <Pressable
         accessibilityLabel={`${text.removeItem}: ${item.name}`}
@@ -656,7 +702,14 @@ const styles = StyleSheet.create({
     paddingLeft: 14,
     paddingRight: 8,
   },
-  itemToggle: { flex: 1, flexDirection: 'row', alignItems: 'center', minHeight: 62, gap: 12 },
+  itemToggle: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 62,
+    gap: 12,
+    paddingVertical: 10,
+  },
   checkbox: {
     width: 23,
     height: 23,
@@ -665,7 +718,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  itemName: { flex: 1, fontSize: 16, lineHeight: 22, fontWeight: '500', paddingVertical: 12 },
+  itemTextColumn: { flex: 1, gap: 2 },
+  itemName: { fontSize: 16, lineHeight: 22, fontWeight: '500' },
+  itemCreatedMeta: { fontSize: 12, lineHeight: 16 },
   itemNameBought: { textDecorationLine: 'line-through' },
   removeButton: { width: 40, height: 44, alignItems: 'center', justifyContent: 'center' },
   emptyCard: {

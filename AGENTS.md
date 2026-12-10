@@ -36,7 +36,7 @@ Run `npx expo lint` and `npx tsc --noEmit` before declaring any task done. Alway
 
 ## Building with EAS
 
-Use EAS to build, sign, and submit the app in the cloud (`eas build`, `eas submit`) and to ship OTA updates (`eas update`). Run EAS CLI as `npx eas-cli@latest <command>` (or `bunx eas-cli <command>` in Bun projects). Docs: https://docs.expo.dev/eas/index.md
+**NEVER run EAS commands** (`eas ...`, `npx eas-cli ...`, or npm scripts that invoke EAS such as `npm run android`, `npm run android:preview`, `npm run ios`, `npm run ios:preview`, `npm run update:preview`, `npm run update:production`). Always let the user run all EAS build, submit, credentials, and update commands themselves. Docs: https://docs.expo.dev/eas/index.md
 
 ## Non-Negotiable Product & Security Constraints
 

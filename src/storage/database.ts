@@ -1,6 +1,13 @@
 import * as Crypto from 'expo-crypto';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+import { deriveDisplayNameFromEmail, normalizeAuthorName } from '@/utils/author';
+import {
+  CUSTOM_CATEGORY_COLORS,
+  isValidMonthKey,
+  roundRsdAmount,
+  type ReceiptLineItem,
+} from '@/utils/spending';
 import {
   advanceRecurringTaskDates,
   clampRecurrenceInterval,
@@ -10,6 +17,7 @@ import {
 export interface ShoppingItem {
   id: string;
   name: string;
+  createdBy: string | null;
   createdAt: string;
   updatedAt: string;
   boughtAt: string | null;
@@ -39,6 +47,7 @@ export interface TaskItem {
   recurrenceInterval: number | null;
   completedAt: string | null;
   lastCompletedAt: string | null;
+  createdBy: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -72,9 +81,77 @@ export interface ToggleTaskCompletionResult {
   previousState: PreviousTaskRecurrenceState | null;
 }
 
+export interface ExpenseItem {
+  id: string;
+  title: string;
+  amount: number;
+  categoryId: string;
+  spentAt: string;
+  notes: string | null;
+  receiptInvoiceNumber: string | null;
+  receiptMerchant: string | null;
+  receiptItems: ReceiptLineItem[] | null;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SharedExpenseItem extends ExpenseItem {
+  deletedAt: string | null;
+}
+
+export interface SyncableExpenseItem extends SharedExpenseItem {
+  syncState: string;
+}
+
+export interface ExpenseInput {
+  title: string;
+  amount: number;
+  categoryId: string;
+  spentAt: string;
+  notes?: string | null;
+  receiptInvoiceNumber?: string | null;
+  receiptMerchant?: string | null;
+  receiptItems?: ReceiptLineItem[] | null;
+}
+
+export interface ExpenseCategory {
+  id: string;
+  name: string;
+  color: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SharedExpenseCategory extends ExpenseCategory {
+  deletedAt: string | null;
+}
+
+export interface SyncableExpenseCategory extends SharedExpenseCategory {
+  syncState: string;
+}
+
+export interface MonthlyBudget {
+  id: string;
+  month: string;
+  categoryId: string | null;
+  amount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SharedMonthlyBudget extends MonthlyBudget {
+  deletedAt: string | null;
+}
+
+export interface SyncableMonthlyBudget extends SharedMonthlyBudget {
+  syncState: string;
+}
+
 interface ShoppingItemRow {
   id: string;
   name: string;
+  createdBy: string | null;
   createdAt: string;
   updatedAt: string;
   boughtAt: string | null;
@@ -95,6 +172,7 @@ interface TaskRow {
   recurrenceInterval: number | null;
   completedAt: string | null;
   lastCompletedAt: string | null;
+  createdBy: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -153,6 +231,63 @@ export async function initializeDatabase(db: SQLiteDatabase) {
       PRAGMA user_version = 2;
     `);
   }
+
+  if (currentVersion < 3) {
+    await db.execAsync(`
+      PRAGMA journal_mode = 'wal';
+      CREATE TABLE IF NOT EXISTS expenses (
+        id TEXT PRIMARY KEY NOT NULL,
+        title TEXT NOT NULL,
+        amount REAL NOT NULL,
+        category_id TEXT NOT NULL,
+        spent_at TEXT NOT NULL,
+        notes TEXT,
+        receipt_invoice_number TEXT,
+        receipt_merchant TEXT,
+        receipt_items_json TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        sync_state TEXT NOT NULL DEFAULT 'pending'
+      );
+      CREATE INDEX IF NOT EXISTS expenses_visible_order
+        ON expenses (deleted_at, spent_at DESC, created_at DESC);
+      CREATE INDEX IF NOT EXISTS expenses_receipt_invoice
+        ON expenses (receipt_invoice_number);
+      CREATE TABLE IF NOT EXISTS expense_categories (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        color TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        sync_state TEXT NOT NULL DEFAULT 'pending'
+      );
+      CREATE TABLE IF NOT EXISTS monthly_budgets (
+        id TEXT PRIMARY KEY NOT NULL,
+        month TEXT NOT NULL,
+        category_id TEXT,
+        amount REAL NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        sync_state TEXT NOT NULL DEFAULT 'pending'
+      );
+      CREATE INDEX IF NOT EXISTS monthly_budgets_visible_month
+        ON monthly_budgets (deleted_at, month);
+      PRAGMA user_version = 3;
+    `);
+  }
+
+  if (currentVersion < 4) {
+    await db.execAsync(`
+      PRAGMA journal_mode = 'wal';
+      ALTER TABLE shopping_items ADD COLUMN created_by TEXT;
+      ALTER TABLE tasks ADD COLUMN created_by TEXT;
+      ALTER TABLE expenses ADD COLUMN created_by TEXT;
+      PRAGMA user_version = 4;
+    `);
+  }
 }
 
 export async function getShoppingItems(db: SQLiteDatabase): Promise<ShoppingItem[]> {
@@ -160,6 +295,7 @@ export async function getShoppingItems(db: SQLiteDatabase): Promise<ShoppingItem
     SELECT
       id,
       name,
+      created_by AS createdBy,
       created_at AS createdAt,
       updated_at AS updatedAt,
       bought_at AS boughtAt
@@ -168,16 +304,20 @@ export async function getShoppingItems(db: SQLiteDatabase): Promise<ShoppingItem
     ORDER BY bought_at IS NOT NULL, created_at DESC
   `);
 
-  return rows;
+  return rows.map((row) => ({
+    ...row,
+    createdBy: row.createdBy ?? null,
+  }));
 }
 
 export async function getSyncableShoppingItems(
   db: SQLiteDatabase,
 ): Promise<SyncableShoppingItem[]> {
-  return db.getAllAsync<SyncableShoppingItemRow>(`
+  const rows = await db.getAllAsync<SyncableShoppingItemRow>(`
     SELECT
       id,
       name,
+      created_by AS createdBy,
       created_at AS createdAt,
       updated_at AS updatedAt,
       bought_at AS boughtAt,
@@ -186,6 +326,11 @@ export async function getSyncableShoppingItems(
     FROM shopping_items
     ORDER BY id
   `);
+
+  return rows.map((row) => ({
+    ...row,
+    createdBy: row.createdBy ?? null,
+  }));
 }
 
 function sameSharedShoppingItem(
@@ -195,6 +340,7 @@ function sameSharedShoppingItem(
   return (
     first.id === second.id &&
     first.name === second.name &&
+    first.createdBy === second.createdBy &&
     first.createdAt === second.createdAt &&
     first.updatedAt === second.updatedAt &&
     first.boughtAt === second.boughtAt &&
@@ -236,11 +382,12 @@ export async function applySyncedShoppingItems(
 
       await db.runAsync(
         `INSERT INTO shopping_items (
-           id, name, created_at, updated_at, bought_at, deleted_at, sync_state
+           id, name, created_by, created_at, updated_at, bought_at, deleted_at, sync_state
          )
-         VALUES (?, ?, ?, ?, ?, ?, 'synced')
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'synced')
          ON CONFLICT(id) DO UPDATE SET
            name = excluded.name,
+           created_by = excluded.created_by,
            created_at = excluded.created_at,
            updated_at = excluded.updated_at,
            bought_at = excluded.bought_at,
@@ -248,6 +395,7 @@ export async function applySyncedShoppingItems(
            sync_state = 'synced'`,
         item.id,
         item.name,
+        item.createdBy,
         item.createdAt,
         item.updatedAt,
         item.boughtAt,
@@ -268,12 +416,13 @@ export async function addShoppingItem(db: SQLiteDatabase, itemName: string) {
     throw new Error('Shopping item name cannot be empty.');
   }
 
-  const now = new Date().toISOString();
+  const [createdBy, now] = [await getCurrentAuthorName(db), new Date().toISOString()];
   await db.runAsync(
-    `INSERT INTO shopping_items (id, name, created_at, updated_at, sync_state)
-     VALUES (?, ?, ?, ?, 'pending')`,
+    `INSERT INTO shopping_items (id, name, created_by, created_at, updated_at, sync_state)
+     VALUES (?, ?, ?, ?, ?, 'pending')`,
     Crypto.randomUUID(),
     name,
+    createdBy,
     now,
     now,
   );
@@ -359,6 +508,45 @@ export async function deleteDriveConnection(db: SQLiteDatabase) {
   await db.runAsync('DELETE FROM app_settings WHERE key = ?', 'drive_connection');
 }
 
+export const PROFILE_NAME_SETTING_KEY = 'profile_name';
+
+export async function getProfileName(db: SQLiteDatabase): Promise<string | null> {
+  const setting = await getSetting(db, PROFILE_NAME_SETTING_KEY);
+  return normalizeAuthorName(setting?.value ?? null);
+}
+
+export async function saveProfileName(
+  db: SQLiteDatabase,
+  name: string,
+): Promise<string | null> {
+  const normalized = normalizeAuthorName(name);
+  if (!normalized) {
+    await db.runAsync('DELETE FROM app_settings WHERE key = ?', PROFILE_NAME_SETTING_KEY);
+    return null;
+  }
+
+  await setSetting(db, PROFILE_NAME_SETTING_KEY, normalized);
+  return normalized;
+}
+
+export async function getCurrentAuthorName(db: SQLiteDatabase): Promise<string | null> {
+  const profileName = await getProfileName(db);
+  if (profileName) {
+    return profileName;
+  }
+
+  try {
+    const connection = await getDriveConnection(db);
+    if (connection?.accountEmail) {
+      return deriveDisplayNameFromEmail(connection.accountEmail);
+    }
+  } catch {
+    // Fall back cleanly if the Drive connection setting is malformed.
+  }
+
+  return null;
+}
+
 export async function getOrCreateDeviceId(db: SQLiteDatabase): Promise<string> {
   const existing = await getSetting(db, 'device_id');
   const trimmed = existing?.value.trim();
@@ -392,6 +580,7 @@ function mapTaskRow(row: TaskRow): TaskItem {
     recurrenceInterval: recurrenceUnit ? recurrenceInterval : null,
     completedAt: row.completedAt,
     lastCompletedAt: row.lastCompletedAt,
+    createdBy: row.createdBy ?? null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -437,6 +626,7 @@ export async function getTasks(db: SQLiteDatabase): Promise<TaskItem[]> {
       recurrence_interval AS recurrenceInterval,
       completed_at AS completedAt,
       last_completed_at AS lastCompletedAt,
+      created_by AS createdBy,
       created_at AS createdAt,
       updated_at AS updatedAt
     FROM tasks
@@ -459,6 +649,7 @@ export async function getSyncableTasks(db: SQLiteDatabase): Promise<SyncableTask
       recurrence_interval AS recurrenceInterval,
       completed_at AS completedAt,
       last_completed_at AS lastCompletedAt,
+      created_by AS createdBy,
       created_at AS createdAt,
       updated_at AS updatedAt,
       deleted_at AS deletedAt,
@@ -485,6 +676,7 @@ function sameSharedTaskItem(first: SharedTaskItem, second: SharedTaskItem) {
     first.recurrenceInterval === second.recurrenceInterval &&
     first.completedAt === second.completedAt &&
     first.lastCompletedAt === second.lastCompletedAt &&
+    first.createdBy === second.createdBy &&
     first.createdAt === second.createdAt &&
     first.updatedAt === second.updatedAt &&
     first.deletedAt === second.deletedAt
@@ -520,12 +712,13 @@ export async function applySyncedTasks(
            recurrence_interval,
            completed_at,
            last_completed_at,
+           created_by,
            created_at,
            updated_at,
            deleted_at,
            sync_state
          )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced')
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced')
          ON CONFLICT(id) DO UPDATE SET
            title = excluded.title,
            notes = excluded.notes,
@@ -535,6 +728,7 @@ export async function applySyncedTasks(
            recurrence_interval = excluded.recurrence_interval,
            completed_at = excluded.completed_at,
            last_completed_at = excluded.last_completed_at,
+           created_by = excluded.created_by,
            created_at = excluded.created_at,
            updated_at = excluded.updated_at,
            deleted_at = excluded.deleted_at,
@@ -548,6 +742,7 @@ export async function applySyncedTasks(
         task.recurrenceInterval,
         task.completedAt,
         task.lastCompletedAt,
+        task.createdBy,
         task.createdAt,
         task.updatedAt,
         task.deletedAt,
@@ -573,6 +768,7 @@ async function getTaskById(db: SQLiteDatabase, taskId: string): Promise<TaskItem
        recurrence_interval AS recurrenceInterval,
        completed_at AS completedAt,
        last_completed_at AS lastCompletedAt,
+       created_by AS createdBy,
        created_at AS createdAt,
        updated_at AS updatedAt
      FROM tasks
@@ -585,6 +781,7 @@ async function getTaskById(db: SQLiteDatabase, taskId: string): Promise<TaskItem
 
 export async function createTask(db: SQLiteDatabase, input: TaskInput): Promise<TaskItem> {
   const normalized = normalizeTaskInput(input);
+  const createdBy = await getCurrentAuthorName(db);
   const now = new Date().toISOString();
   const id = Crypto.randomUUID();
 
@@ -599,11 +796,12 @@ export async function createTask(db: SQLiteDatabase, input: TaskInput): Promise<
        recurrence_interval,
        completed_at,
        last_completed_at,
+       created_by,
        created_at,
        updated_at,
        sync_state
      )
-     VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, 'pending')`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, 'pending')`,
     id,
     normalized.title,
     normalized.notes,
@@ -611,6 +809,7 @@ export async function createTask(db: SQLiteDatabase, input: TaskInput): Promise<
     normalized.remindAt,
     normalized.recurrenceUnit,
     normalized.recurrenceInterval,
+    createdBy,
     now,
     now,
   );
@@ -625,6 +824,7 @@ export async function createTask(db: SQLiteDatabase, input: TaskInput): Promise<
     recurrenceInterval: normalized.recurrenceInterval,
     completedAt: null,
     lastCompletedAt: null,
+    createdBy,
     createdAt: now,
     updatedAt: now,
   };
@@ -778,4 +978,887 @@ export async function removeTask(db: SQLiteDatabase, taskId: string): Promise<vo
     now,
     taskId,
   );
+}
+
+interface ExpenseRow {
+  id: string;
+  title: string;
+  amount: number;
+  categoryId: string;
+  spentAt: string;
+  notes: string | null;
+  receiptInvoiceNumber: string | null;
+  receiptMerchant: string | null;
+  receiptItemsJson: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface SyncableExpenseRow extends ExpenseRow {
+  deletedAt: string | null;
+  syncState: string;
+}
+
+interface ExpenseCategoryRow {
+  id: string;
+  name: string;
+  color: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface SyncableExpenseCategoryRow extends ExpenseCategoryRow {
+  deletedAt: string | null;
+  syncState: string;
+}
+
+interface MonthlyBudgetRow {
+  id: string;
+  month: string;
+  categoryId: string | null;
+  amount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface SyncableMonthlyBudgetRow extends MonthlyBudgetRow {
+  deletedAt: string | null;
+  syncState: string;
+}
+
+function sanitizeReceiptItems(items: ReceiptLineItem[] | null | undefined): ReceiptLineItem[] | null {
+  if (!items || items.length === 0) {
+    return null;
+  }
+
+  const sanitized: ReceiptLineItem[] = [];
+  for (const item of items) {
+    const name = typeof item.name === 'string' ? item.name.trim() : '';
+    if (
+      !name ||
+      typeof item.quantity !== 'number' ||
+      !Number.isFinite(item.quantity) ||
+      item.quantity <= 0 ||
+      typeof item.unitPrice !== 'number' ||
+      !Number.isFinite(item.unitPrice) ||
+      typeof item.totalPrice !== 'number' ||
+      !Number.isFinite(item.totalPrice)
+    ) {
+      continue;
+    }
+
+    sanitized.push({
+      name,
+      quantity: item.quantity,
+      unitPrice: roundRsdAmount(item.unitPrice),
+      totalPrice: roundRsdAmount(item.totalPrice),
+      gtin: typeof item.gtin === 'string' && item.gtin.trim() ? item.gtin.trim() : null,
+    });
+  }
+
+  return sanitized.length > 0 ? sanitized : null;
+}
+
+function parseReceiptItemsJson(raw: string | null): ReceiptLineItem[] | null {
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      return null;
+    }
+    return sanitizeReceiptItems(parsed as ReceiptLineItem[]);
+  } catch {
+    return null;
+  }
+}
+
+function mapExpenseRow(row: ExpenseRow): ExpenseItem {
+  return {
+    id: row.id,
+    title: row.title,
+    amount: roundRsdAmount(row.amount),
+    categoryId: row.categoryId,
+    spentAt: row.spentAt,
+    notes: row.notes,
+    receiptInvoiceNumber: row.receiptInvoiceNumber,
+    receiptMerchant: row.receiptMerchant,
+    receiptItems: parseReceiptItemsJson(row.receiptItemsJson),
+    createdBy: row.createdBy ?? null,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+function normalizeExpenseInput(input: ExpenseInput) {
+  const title = input.title.trim();
+  if (!title) {
+    throw new Error('Expense title cannot be empty.');
+  }
+  if (!Number.isFinite(input.amount) || input.amount <= 0) {
+    throw new Error('Expense amount must be greater than zero.');
+  }
+  const categoryId = input.categoryId.trim();
+  if (!categoryId) {
+    throw new Error('Expense category is required.');
+  }
+  const parsedSpentMs = Date.parse(input.spentAt);
+  if (!Number.isFinite(parsedSpentMs)) {
+    throw new Error('Expense date is invalid.');
+  }
+
+  const trimmedNotes = input.notes?.trim() ?? '';
+  const trimmedInvoice = input.receiptInvoiceNumber?.trim() ?? '';
+  const trimmedMerchant = input.receiptMerchant?.trim() ?? '';
+  const receiptItems = sanitizeReceiptItems(input.receiptItems);
+
+  return {
+    title,
+    amount: roundRsdAmount(input.amount),
+    categoryId,
+    spentAt: new Date(parsedSpentMs).toISOString(),
+    notes: trimmedNotes.length > 0 ? trimmedNotes : null,
+    receiptInvoiceNumber: trimmedInvoice.length > 0 ? trimmedInvoice : null,
+    receiptMerchant: trimmedMerchant.length > 0 ? trimmedMerchant : null,
+    receiptItems,
+  };
+}
+
+export async function getExpenses(db: SQLiteDatabase): Promise<ExpenseItem[]> {
+  const rows = await db.getAllAsync<ExpenseRow>(`
+    SELECT
+      id,
+      title,
+      amount,
+      category_id AS categoryId,
+      spent_at AS spentAt,
+      notes,
+      receipt_invoice_number AS receiptInvoiceNumber,
+      receipt_merchant AS receiptMerchant,
+      receipt_items_json AS receiptItemsJson,
+      created_by AS createdBy,
+      created_at AS createdAt,
+      updated_at AS updatedAt
+    FROM expenses
+    WHERE deleted_at IS NULL
+    ORDER BY spent_at DESC, created_at DESC
+  `);
+
+  return rows.map(mapExpenseRow);
+}
+
+export async function getSyncableExpenses(db: SQLiteDatabase): Promise<SyncableExpenseItem[]> {
+  const rows = await db.getAllAsync<SyncableExpenseRow>(`
+    SELECT
+      id,
+      title,
+      amount,
+      category_id AS categoryId,
+      spent_at AS spentAt,
+      notes,
+      receipt_invoice_number AS receiptInvoiceNumber,
+      receipt_merchant AS receiptMerchant,
+      receipt_items_json AS receiptItemsJson,
+      created_by AS createdBy,
+      created_at AS createdAt,
+      updated_at AS updatedAt,
+      deleted_at AS deletedAt,
+      sync_state AS syncState
+    FROM expenses
+    ORDER BY id
+  `);
+
+  return rows.map((row) => ({
+    ...mapExpenseRow(row),
+    deletedAt: row.deletedAt,
+    syncState: row.syncState,
+  }));
+}
+
+async function getExpenseById(db: SQLiteDatabase, expenseId: string): Promise<ExpenseItem | null> {
+  const row = await db.getFirstAsync<ExpenseRow>(
+    `SELECT
+       id,
+       title,
+       amount,
+       category_id AS categoryId,
+       spent_at AS spentAt,
+       notes,
+       receipt_invoice_number AS receiptInvoiceNumber,
+       receipt_merchant AS receiptMerchant,
+       receipt_items_json AS receiptItemsJson,
+       created_by AS createdBy,
+       created_at AS createdAt,
+       updated_at AS updatedAt
+     FROM expenses
+     WHERE id = ? AND deleted_at IS NULL`,
+    expenseId,
+  );
+
+  return row ? mapExpenseRow(row) : null;
+}
+
+export async function hasExpenseWithInvoiceNumber(
+  db: SQLiteDatabase,
+  invoiceNumber: string,
+): Promise<boolean> {
+  const trimmed = invoiceNumber.trim();
+  if (!trimmed) {
+    return false;
+  }
+
+  const row = await db.getFirstAsync<{ count: number }>(
+    `SELECT COUNT(*) AS count
+     FROM expenses
+     WHERE deleted_at IS NULL AND receipt_invoice_number = ?`,
+    trimmed,
+  );
+  return (row?.count ?? 0) > 0;
+}
+
+export async function createExpense(
+  db: SQLiteDatabase,
+  input: ExpenseInput,
+): Promise<ExpenseItem> {
+  const normalized = normalizeExpenseInput(input);
+  const createdBy = await getCurrentAuthorName(db);
+  const now = new Date().toISOString();
+  const id = Crypto.randomUUID();
+  const receiptItemsJson = normalized.receiptItems
+    ? JSON.stringify(normalized.receiptItems)
+    : null;
+
+  await db.runAsync(
+    `INSERT INTO expenses (
+       id,
+       title,
+       amount,
+       category_id,
+       spent_at,
+       notes,
+       receipt_invoice_number,
+       receipt_merchant,
+       receipt_items_json,
+       created_by,
+       created_at,
+       updated_at,
+       sync_state
+     )
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+    id,
+    normalized.title,
+    normalized.amount,
+    normalized.categoryId,
+    normalized.spentAt,
+    normalized.notes,
+    normalized.receiptInvoiceNumber,
+    normalized.receiptMerchant,
+    receiptItemsJson,
+    createdBy,
+    now,
+    now,
+  );
+
+  return {
+    id,
+    title: normalized.title,
+    amount: normalized.amount,
+    categoryId: normalized.categoryId,
+    spentAt: normalized.spentAt,
+    notes: normalized.notes,
+    receiptInvoiceNumber: normalized.receiptInvoiceNumber,
+    receiptMerchant: normalized.receiptMerchant,
+    receiptItems: normalized.receiptItems,
+    createdBy,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export async function createExpensesBatch(
+  db: SQLiteDatabase,
+  inputs: ExpenseInput[],
+): Promise<ExpenseItem[]> {
+  if (inputs.length === 0) {
+    return [];
+  }
+
+  const normalizedList = inputs.map(normalizeExpenseInput);
+  const createdBy = await getCurrentAuthorName(db);
+  const created: ExpenseItem[] = [];
+
+  await runSerializedTransaction(db, async () => {
+    const baseMs = Date.now();
+    for (let index = 0; index < normalizedList.length; index += 1) {
+      const normalized = normalizedList[index];
+      const timestamp = new Date(baseMs + index).toISOString();
+      const id = Crypto.randomUUID();
+      const receiptItemsJson = normalized.receiptItems
+        ? JSON.stringify(normalized.receiptItems)
+        : null;
+
+      await db.runAsync(
+        `INSERT INTO expenses (
+           id,
+           title,
+           amount,
+           category_id,
+           spent_at,
+           notes,
+           receipt_invoice_number,
+           receipt_merchant,
+           receipt_items_json,
+           created_by,
+           created_at,
+           updated_at,
+           sync_state
+         )
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+        id,
+        normalized.title,
+        normalized.amount,
+        normalized.categoryId,
+        normalized.spentAt,
+        normalized.notes,
+        normalized.receiptInvoiceNumber,
+        normalized.receiptMerchant,
+        receiptItemsJson,
+        createdBy,
+        timestamp,
+        timestamp,
+      );
+
+      created.push({
+        id,
+        title: normalized.title,
+        amount: normalized.amount,
+        categoryId: normalized.categoryId,
+        spentAt: normalized.spentAt,
+        notes: normalized.notes,
+        receiptInvoiceNumber: normalized.receiptInvoiceNumber,
+        receiptMerchant: normalized.receiptMerchant,
+        receiptItems: normalized.receiptItems,
+        createdBy,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      });
+    }
+  });
+
+  return created;
+}
+
+export async function updateExpense(
+  db: SQLiteDatabase,
+  expenseId: string,
+  input: ExpenseInput,
+): Promise<ExpenseItem | null> {
+  const normalized = normalizeExpenseInput(input);
+  const now = new Date().toISOString();
+  const receiptItemsJson = normalized.receiptItems
+    ? JSON.stringify(normalized.receiptItems)
+    : null;
+
+  await db.runAsync(
+    `UPDATE expenses
+     SET
+       title = ?,
+       amount = ?,
+       category_id = ?,
+       spent_at = ?,
+       notes = ?,
+       receipt_invoice_number = ?,
+       receipt_merchant = ?,
+       receipt_items_json = ?,
+       updated_at = ?,
+       sync_state = 'pending'
+     WHERE id = ? AND deleted_at IS NULL`,
+    normalized.title,
+    normalized.amount,
+    normalized.categoryId,
+    normalized.spentAt,
+    normalized.notes,
+    normalized.receiptInvoiceNumber,
+    normalized.receiptMerchant,
+    receiptItemsJson,
+    now,
+    expenseId,
+  );
+
+  return getExpenseById(db, expenseId);
+}
+
+export async function removeExpense(db: SQLiteDatabase, expenseId: string): Promise<void> {
+  const now = new Date().toISOString();
+  await db.runAsync(
+    `UPDATE expenses
+     SET deleted_at = ?, updated_at = ?, sync_state = 'pending'
+     WHERE id = ? AND deleted_at IS NULL`,
+    now,
+    now,
+    expenseId,
+  );
+}
+
+function sameSharedExpenseItem(first: SharedExpenseItem, second: SharedExpenseItem) {
+  return (
+    first.id === second.id &&
+    first.title === second.title &&
+    first.amount === second.amount &&
+    first.categoryId === second.categoryId &&
+    first.spentAt === second.spentAt &&
+    first.notes === second.notes &&
+    first.receiptInvoiceNumber === second.receiptInvoiceNumber &&
+    first.receiptMerchant === second.receiptMerchant &&
+    JSON.stringify(first.receiptItems) === JSON.stringify(second.receiptItems) &&
+    first.createdBy === second.createdBy &&
+    first.createdAt === second.createdAt &&
+    first.updatedAt === second.updatedAt &&
+    first.deletedAt === second.deletedAt
+  );
+}
+
+export async function applySyncedExpenses(
+  db: SQLiteDatabase,
+  snapshot: SyncableExpenseItem[],
+  expenses: SharedExpenseItem[],
+): Promise<boolean> {
+  const snapshotById = new Map(snapshot.map((expense) => [expense.id, expense]));
+
+  await runSerializedTransaction(db, async () => {
+    const currentExpenses = await getSyncableExpenses(db);
+    const currentById = new Map(currentExpenses.map((expense) => [expense.id, expense]));
+
+    for (const expense of expenses) {
+      const current = currentById.get(expense.id);
+      const previous = snapshotById.get(expense.id);
+      if (current && (!previous || !sameSharedExpenseItem(current, previous))) {
+        continue;
+      }
+
+      const receiptItemsJson = expense.receiptItems
+        ? JSON.stringify(expense.receiptItems)
+        : null;
+
+      await db.runAsync(
+        `INSERT INTO expenses (
+           id,
+           title,
+           amount,
+           category_id,
+           spent_at,
+           notes,
+           receipt_invoice_number,
+           receipt_merchant,
+           receipt_items_json,
+           created_by,
+           created_at,
+           updated_at,
+           deleted_at,
+           sync_state
+         )
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced')
+         ON CONFLICT(id) DO UPDATE SET
+           title = excluded.title,
+           amount = excluded.amount,
+           category_id = excluded.category_id,
+           spent_at = excluded.spent_at,
+           notes = excluded.notes,
+           receipt_invoice_number = excluded.receipt_invoice_number,
+           receipt_merchant = excluded.receipt_merchant,
+           receipt_items_json = excluded.receipt_items_json,
+           created_by = excluded.created_by,
+           created_at = excluded.created_at,
+           updated_at = excluded.updated_at,
+           deleted_at = excluded.deleted_at,
+           sync_state = 'synced'`,
+        expense.id,
+        expense.title,
+        roundRsdAmount(expense.amount),
+        expense.categoryId,
+        expense.spentAt,
+        expense.notes,
+        expense.receiptInvoiceNumber,
+        expense.receiptMerchant,
+        receiptItemsJson,
+        expense.createdBy,
+        expense.createdAt,
+        expense.updatedAt,
+        expense.deletedAt,
+      );
+    }
+  });
+
+  const pending = await db.getFirstAsync<{ count: number }>(
+    "SELECT COUNT(*) AS count FROM expenses WHERE sync_state = 'pending'",
+  );
+  return (pending?.count ?? 0) > 0;
+}
+
+export async function getExpenseCategories(db: SQLiteDatabase): Promise<ExpenseCategory[]> {
+  return db.getAllAsync<ExpenseCategoryRow>(`
+    SELECT
+      id,
+      name,
+      color,
+      created_at AS createdAt,
+      updated_at AS updatedAt
+    FROM expense_categories
+    WHERE deleted_at IS NULL
+    ORDER BY name COLLATE NOCASE ASC
+  `);
+}
+
+export async function getSyncableExpenseCategories(
+  db: SQLiteDatabase,
+): Promise<SyncableExpenseCategory[]> {
+  return db.getAllAsync<SyncableExpenseCategoryRow>(`
+    SELECT
+      id,
+      name,
+      color,
+      created_at AS createdAt,
+      updated_at AS updatedAt,
+      deleted_at AS deletedAt,
+      sync_state AS syncState
+    FROM expense_categories
+    ORDER BY id
+  `);
+}
+
+export async function createExpenseCategory(
+  db: SQLiteDatabase,
+  input: { name: string; color: string },
+): Promise<ExpenseCategory> {
+  const name = input.name.trim();
+  if (!name) {
+    throw new Error('Category name cannot be empty.');
+  }
+
+  const color = CUSTOM_CATEGORY_COLORS.includes(input.color)
+    ? input.color
+    : CUSTOM_CATEGORY_COLORS[0];
+  const now = new Date().toISOString();
+  const id = `custom-${Crypto.randomUUID()}`;
+
+  await db.runAsync(
+    `INSERT INTO expense_categories (id, name, color, created_at, updated_at, sync_state)
+     VALUES (?, ?, ?, ?, ?, 'pending')`,
+    id,
+    name,
+    color,
+    now,
+    now,
+  );
+
+  return { id, name, color, createdAt: now, updatedAt: now };
+}
+
+export async function removeExpenseCategory(
+  db: SQLiteDatabase,
+  categoryId: string,
+): Promise<void> {
+  const now = new Date().toISOString();
+  await db.runAsync(
+    `UPDATE expense_categories
+     SET deleted_at = ?, updated_at = ?, sync_state = 'pending'
+     WHERE id = ? AND deleted_at IS NULL`,
+    now,
+    now,
+    categoryId,
+  );
+}
+
+function sameSharedExpenseCategory(
+  first: SharedExpenseCategory,
+  second: SharedExpenseCategory,
+) {
+  return (
+    first.id === second.id &&
+    first.name === second.name &&
+    first.color === second.color &&
+    first.createdAt === second.createdAt &&
+    first.updatedAt === second.updatedAt &&
+    first.deletedAt === second.deletedAt
+  );
+}
+
+export async function applySyncedExpenseCategories(
+  db: SQLiteDatabase,
+  snapshot: SyncableExpenseCategory[],
+  categories: SharedExpenseCategory[],
+): Promise<boolean> {
+  const snapshotById = new Map(snapshot.map((category) => [category.id, category]));
+
+  await runSerializedTransaction(db, async () => {
+    const currentCategories = await getSyncableExpenseCategories(db);
+    const currentById = new Map(currentCategories.map((category) => [category.id, category]));
+
+    for (const category of categories) {
+      const current = currentById.get(category.id);
+      const previous = snapshotById.get(category.id);
+      if (current && (!previous || !sameSharedExpenseCategory(current, previous))) {
+        continue;
+      }
+
+      await db.runAsync(
+        `INSERT INTO expense_categories (
+           id, name, color, created_at, updated_at, deleted_at, sync_state
+         )
+         VALUES (?, ?, ?, ?, ?, ?, 'synced')
+         ON CONFLICT(id) DO UPDATE SET
+           name = excluded.name,
+           color = excluded.color,
+           created_at = excluded.created_at,
+           updated_at = excluded.updated_at,
+           deleted_at = excluded.deleted_at,
+           sync_state = 'synced'`,
+        category.id,
+        category.name,
+        category.color,
+        category.createdAt,
+        category.updatedAt,
+        category.deletedAt,
+      );
+    }
+  });
+
+  const pending = await db.getFirstAsync<{ count: number }>(
+    "SELECT COUNT(*) AS count FROM expense_categories WHERE sync_state = 'pending'",
+  );
+  return (pending?.count ?? 0) > 0;
+}
+
+export function monthlyBudgetId(month: string, categoryId: string | null): string {
+  return `${month}::${categoryId ?? 'total'}`;
+}
+
+export async function getMonthlyBudgets(
+  db: SQLiteDatabase,
+  month?: string,
+): Promise<MonthlyBudget[]> {
+  if (month) {
+    const rows = await db.getAllAsync<MonthlyBudgetRow>(
+      `SELECT
+         id,
+         month,
+         category_id AS categoryId,
+         amount,
+         created_at AS createdAt,
+         updated_at AS updatedAt
+       FROM monthly_budgets
+       WHERE deleted_at IS NULL AND month = ?
+       ORDER BY category_id IS NOT NULL, category_id ASC`,
+      month,
+    );
+    return rows.map((row) => ({ ...row, amount: roundRsdAmount(row.amount) }));
+  }
+
+  const rows = await db.getAllAsync<MonthlyBudgetRow>(`
+    SELECT
+      id,
+      month,
+      category_id AS categoryId,
+      amount,
+      created_at AS createdAt,
+      updated_at AS updatedAt
+    FROM monthly_budgets
+    WHERE deleted_at IS NULL
+    ORDER BY month DESC, category_id IS NOT NULL, category_id ASC
+  `);
+  return rows.map((row) => ({ ...row, amount: roundRsdAmount(row.amount) }));
+}
+
+export async function getSyncableMonthlyBudgets(
+  db: SQLiteDatabase,
+): Promise<SyncableMonthlyBudget[]> {
+  const rows = await db.getAllAsync<SyncableMonthlyBudgetRow>(`
+    SELECT
+      id,
+      month,
+      category_id AS categoryId,
+      amount,
+      created_at AS createdAt,
+      updated_at AS updatedAt,
+      deleted_at AS deletedAt,
+      sync_state AS syncState
+    FROM monthly_budgets
+    ORDER BY id
+  `);
+  return rows.map((row) => ({ ...row, amount: roundRsdAmount(row.amount) }));
+}
+
+export async function upsertMonthlyBudget(
+  db: SQLiteDatabase,
+  month: string,
+  categoryId: string | null,
+  amount: number,
+): Promise<MonthlyBudget> {
+  if (!isValidMonthKey(month)) {
+    throw new Error('Budget month must use YYYY-MM format.');
+  }
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new Error('Budget amount must be greater than zero.');
+  }
+
+  const normalizedCategoryId = categoryId?.trim() || null;
+  const roundedAmount = roundRsdAmount(amount);
+  const id = monthlyBudgetId(month, normalizedCategoryId);
+  const now = new Date().toISOString();
+
+  await db.runAsync(
+    `INSERT INTO monthly_budgets (
+       id, month, category_id, amount, created_at, updated_at, deleted_at, sync_state
+     )
+     VALUES (?, ?, ?, ?, ?, ?, NULL, 'pending')
+     ON CONFLICT(id) DO UPDATE SET
+       amount = excluded.amount,
+       updated_at = excluded.updated_at,
+       deleted_at = NULL,
+       sync_state = 'pending'`,
+    id,
+    month,
+    normalizedCategoryId,
+    roundedAmount,
+    now,
+    now,
+  );
+
+  return {
+    id,
+    month,
+    categoryId: normalizedCategoryId,
+    amount: roundedAmount,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export async function removeMonthlyBudget(
+  db: SQLiteDatabase,
+  month: string,
+  categoryId: string | null,
+): Promise<void> {
+  const id = monthlyBudgetId(month, categoryId?.trim() || null);
+  const now = new Date().toISOString();
+  await db.runAsync(
+    `UPDATE monthly_budgets
+     SET deleted_at = ?, updated_at = ?, sync_state = 'pending'
+     WHERE id = ? AND deleted_at IS NULL`,
+    now,
+    now,
+    id,
+  );
+}
+
+export async function saveMonthlyBudgetsForMonth(
+  db: SQLiteDatabase,
+  month: string,
+  entries: { categoryId: string | null; amount: number | null }[],
+): Promise<void> {
+  if (!isValidMonthKey(month)) {
+    throw new Error('Budget month must use YYYY-MM format.');
+  }
+
+  await runSerializedTransaction(db, async () => {
+    const now = new Date().toISOString();
+    for (const entry of entries) {
+      const normalizedCategoryId = entry.categoryId?.trim() || null;
+      const id = monthlyBudgetId(month, normalizedCategoryId);
+      if (entry.amount === null) {
+        await db.runAsync(
+          `UPDATE monthly_budgets
+           SET deleted_at = ?, updated_at = ?, sync_state = 'pending'
+           WHERE id = ? AND deleted_at IS NULL`,
+          now,
+          now,
+          id,
+        );
+      } else {
+        if (!Number.isFinite(entry.amount) || entry.amount <= 0) {
+          throw new Error('Budget amount must be greater than zero.');
+        }
+        const roundedAmount = roundRsdAmount(entry.amount);
+        await db.runAsync(
+          `INSERT INTO monthly_budgets (
+             id, month, category_id, amount, created_at, updated_at, deleted_at, sync_state
+           )
+           VALUES (?, ?, ?, ?, ?, ?, NULL, 'pending')
+           ON CONFLICT(id) DO UPDATE SET
+             amount = excluded.amount,
+             updated_at = excluded.updated_at,
+             deleted_at = NULL,
+             sync_state = 'pending'`,
+          id,
+          month,
+          normalizedCategoryId,
+          roundedAmount,
+          now,
+          now,
+        );
+      }
+    }
+  });
+}
+
+function sameSharedMonthlyBudget(first: SharedMonthlyBudget, second: SharedMonthlyBudget) {
+  return (
+    first.id === second.id &&
+    first.month === second.month &&
+    first.categoryId === second.categoryId &&
+    first.amount === second.amount &&
+    first.createdAt === second.createdAt &&
+    first.updatedAt === second.updatedAt &&
+    first.deletedAt === second.deletedAt
+  );
+}
+
+export async function applySyncedMonthlyBudgets(
+  db: SQLiteDatabase,
+  snapshot: SyncableMonthlyBudget[],
+  budgets: SharedMonthlyBudget[],
+): Promise<boolean> {
+  const snapshotById = new Map(snapshot.map((budget) => [budget.id, budget]));
+
+  await runSerializedTransaction(db, async () => {
+    const currentBudgets = await getSyncableMonthlyBudgets(db);
+    const currentById = new Map(currentBudgets.map((budget) => [budget.id, budget]));
+
+    for (const budget of budgets) {
+      const current = currentById.get(budget.id);
+      const previous = snapshotById.get(budget.id);
+      if (current && (!previous || !sameSharedMonthlyBudget(current, previous))) {
+        continue;
+      }
+
+      await db.runAsync(
+        `INSERT INTO monthly_budgets (
+           id, month, category_id, amount, created_at, updated_at, deleted_at, sync_state
+         )
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'synced')
+         ON CONFLICT(id) DO UPDATE SET
+           month = excluded.month,
+           category_id = excluded.category_id,
+           amount = excluded.amount,
+           created_at = excluded.created_at,
+           updated_at = excluded.updated_at,
+           deleted_at = excluded.deleted_at,
+           sync_state = 'synced'`,
+        budget.id,
+        budget.month,
+        budget.categoryId,
+        roundRsdAmount(budget.amount),
+        budget.createdAt,
+        budget.updatedAt,
+        budget.deletedAt,
+      );
+    }
+  });
+
+  const pending = await db.getFirstAsync<{ count: number }>(
+    "SELECT COUNT(*) AS count FROM monthly_budgets WHERE sync_state = 'pending'",
+  );
+  return (pending?.count ?? 0) > 0;
 }

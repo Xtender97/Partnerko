@@ -30,6 +30,14 @@ export default function AppTabs() {
         />
       </NativeTabs.Trigger>
 
+      <NativeTabs.Trigger name="spending">
+        <NativeTabs.Trigger.Label>{text.navSpending}</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon
+          src={require('@/assets/images/tabIcons/spending.png')}
+          renderingMode="template"
+        />
+      </NativeTabs.Trigger>
+
       <NativeTabs.Trigger name="settings">
         <NativeTabs.Trigger.Label>{text.navSettings}</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon

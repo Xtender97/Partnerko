@@ -22,6 +22,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/hooks/use-theme';
 import { useAppPreferences } from '@/providers/app-preferences-provider';
 import type { TaskInput, TaskItem } from '@/storage/database';
+import { formatCreatedMeta } from '@/utils/author';
 import {
   MAX_RECURRENCE_INTERVAL,
   MIN_RECURRENCE_INTERVAL,
@@ -272,6 +273,14 @@ function TaskEditorForm({
     resolvedRecurrence.interval,
     language,
   );
+  const createdMeta = task
+    ? formatCreatedMeta(task.createdBy, task.createdAt, language, {
+        today: text.tasksDateToday,
+        tomorrow: text.tasksDateTomorrow,
+        yesterday: text.tasksDateYesterday,
+        addedPrefix: text.createdAddedPrefix,
+      })
+    : '';
 
   return (
     <SafeAreaView
@@ -317,6 +326,9 @@ function TaskEditorForm({
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}>
+          {createdMeta ? (
+            <Text style={[styles.createdMetaText, { color: theme.textMuted }]}>{createdMeta}</Text>
+          ) : null}
           <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
             <Text style={[styles.label, { color: theme.text }]}>{text.taskTitleLabel}</Text>
             <TextInput
@@ -797,6 +809,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   noteText: { flex: 1, fontSize: 12, lineHeight: 17 },
+  createdMetaText: { fontSize: 12, lineHeight: 16, paddingHorizontal: 4 },
   deleteButton: {
     minHeight: 48,
     borderWidth: 1,

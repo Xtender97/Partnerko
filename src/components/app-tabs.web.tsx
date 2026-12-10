@@ -36,6 +36,14 @@ export default function AppTabs() {
             />
             <Text style={[styles.tabLabel, { color: theme.textSecondary }]}>{text.navTasks}</Text>
           </TabTrigger>
+          <TabTrigger name="spending" href="/spending" style={styles.tabTrigger}>
+            <SymbolView
+              name={{ ios: 'creditcard', android: 'account_balance_wallet', web: 'account_balance_wallet' }}
+              size={18}
+              tintColor={theme.textSecondary}
+            />
+            <Text style={[styles.tabLabel, { color: theme.textSecondary }]}>{text.navSpending}</Text>
+          </TabTrigger>
           <TabTrigger name="settings" href="/settings" style={styles.tabTrigger}>
             <SymbolView
               name={{ ios: 'gearshape', android: 'settings', web: 'settings' }}

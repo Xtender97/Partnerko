@@ -20,10 +20,13 @@ import type { Language } from '@/constants/translations';
 import {
   deleteDriveConnection,
   getDriveConnection,
+  getProfileName,
   getTasks,
   saveDriveConnection,
+  saveProfileName,
   type DriveConnection,
 } from '@/storage/database';
+import { deriveDisplayNameFromEmail } from '@/utils/author';
 import { reconcileTaskReminders } from '@/services/notifications';
 import {
   createSharedShoppingList,
@@ -47,18 +50,23 @@ export default function SettingsScreen() {
   );
   const [driveError, setDriveError] = useState<string | null>(null);
   const [driveMessage, setDriveMessage] = useState<string | null>(null);
+  const [profileNameInput, setProfileNameInput] = useState('');
+  const [isSavingProfileName, setIsSavingProfileName] = useState(false);
+  const [profileNameMessage, setProfileNameMessage] = useState<string | null>(null);
+  const [profileNameError, setProfileNameError] = useState<string | null>(null);
   const driveConfigured = isGoogleDriveConfigured();
 
   useEffect(() => {
     let active = true;
-    getDriveConnection(db)
-      .then((connection) => {
+    Promise.all([getDriveConnection(db), getProfileName(db)])
+      .then(([connection, profileName]) => {
         if (active) {
           setDriveConnection(connection);
+          setProfileNameInput(profileName ?? '');
         }
       })
       .catch((error: unknown) => {
-        console.error('Failed to load Google Drive connection.', error);
+        console.error('Failed to load settings.', error);
         if (active) {
           setDriveError(text.driveLoadError);
         }
@@ -83,6 +91,30 @@ export default function SettingsScreen() {
       setIsSavingLanguage(false);
     }
   };
+
+  const handleSaveProfileName = async () => {
+    if (isSavingProfileName) {
+      return;
+    }
+
+    setIsSavingProfileName(true);
+    setProfileNameError(null);
+    setProfileNameMessage(null);
+    try {
+      const saved = await saveProfileName(db, profileNameInput);
+      setProfileNameInput(saved ?? '');
+      setProfileNameMessage(text.profileNameSavedMessage);
+    } catch (error) {
+      console.error('Failed to save profile name.', error);
+      setProfileNameError(text.profileNameSaveError);
+    } finally {
+      setIsSavingProfileName(false);
+    }
+  };
+
+  const derivedEmailPlaceholder = driveConnection?.accountEmail
+    ? deriveDisplayNameFromEmail(driveConnection.accountEmail)
+    : null;
 
   const runDriveAction = async (
     action: 'create' | 'join' | 'share' | 'disconnect',
@@ -172,6 +204,49 @@ export default function SettingsScreen() {
           {hasPreferenceError ? (
             <Text style={[styles.inlineError, { color: theme.error }]}>{text.preferenceError}</Text>
           ) : null}
+        </View>
+
+        <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+          <Text style={[styles.cardTitle, { color: theme.text }]}>{text.profileNameTitle}</Text>
+          <Text style={[styles.description, { color: theme.textSecondary }]}>
+            {text.profileNameSubtitle}
+          </Text>
+          <TextInput
+            accessibilityLabel={text.profileNameTitle}
+            autoCapitalize="words"
+            autoCorrect={false}
+            maxLength={40}
+            onChangeText={(value) => {
+              setProfileNameInput(value);
+              setProfileNameMessage(null);
+              setProfileNameError(null);
+            }}
+            onSubmitEditing={() => void handleSaveProfileName()}
+            placeholder={derivedEmailPlaceholder ?? text.profileNamePlaceholder}
+            placeholderTextColor={theme.textMuted}
+            returnKeyType="done"
+            style={[
+              styles.driveInput,
+              { backgroundColor: theme.background, borderColor: theme.border, color: theme.text },
+            ]}
+            value={profileNameInput}
+          />
+          {profileNameError ? (
+            <Text accessibilityRole="alert" style={[styles.inlineError, { color: theme.error }]}>
+              {profileNameError}
+            </Text>
+          ) : null}
+          {profileNameMessage ? (
+            <Text accessibilityLiveRegion="polite" style={[styles.inlineMessage, { color: theme.primary }]}>
+              {profileNameMessage}
+            </Text>
+          ) : null}
+          <DriveButton
+            disabled={isSavingProfileName}
+            label={text.profileNameSaveButton}
+            loading={isSavingProfileName}
+            onPress={() => void handleSaveProfileName()}
+          />
         </View>
 
         <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>

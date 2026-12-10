@@ -70,12 +70,21 @@
 
 ## Phase 3 — Spending, budgets, and receipt QR
 
-- [ ] Add expense records with description, amount, date, and category.
-- [ ] Add monthly household and optional per-category budgets, with progress views and localized RSD formatting.
-- [ ] Test real Serbian fiscal receipt QR codes and the official verification flow to establish whether item-level data is available. The documented TaxCore verification example contains receipt summary fields but does not show item rows.
-- [ ] Only if itemized data is confirmed accessible, add QR scanning and a review step before importing receipt items into spending.
-- [ ] If the QR flow does not expose itemized data, stop and ask before changing the agreed no-OCR/no-manual-fallback requirement.
-- [ ] Verify expense, budget, and (if feasible) receipt data sync across both phones.
+**Agreed Phase 3 scope:** Shared household totals only (no "who owes whom" balance tracking); 4th bottom tab (`Troškovi` / `Spending`); built-in bilingual household categories (Groceries, Bills, Home, Dining, Transport, Health, Shopping, Other) plus custom categories; independent per-month household and optional per-category budgets; scanned receipts saved as one expense with an attached itemized breakdown (and optional split by category in the review screen).
+
+### Receipt QR verification gate & native build prep
+
+- [x] Test a real Serbian fiscal receipt QR URL (`https://suf.purs.gov.rs/v/?vl=...`) against the live verification endpoint to confirm whether itemized line-item rows (name, quantity, unit price, total) are reliably returned without authentication or CAPTCHA. (Verified live: `GET` with `Accept: application/json` returns `HTTP 200` JSON with `isValid`, `invoiceRequest.businessName`, `invoiceRequest.locationName`, `invoiceRequest.items[]` (`name`, `quantity`, `unitPrice`, `totalPrice`, `gtin`), `invoiceResult.totalAmount`, `invoiceResult.invoiceNumber`, and `invoiceResult.sdcTime` — no auth or CAPTCHA required.)
+- [x] If the live QR flow does not expose itemized rows, stop and ask before changing the agreed no-OCR/no-manual-fallback requirement. (Gate passed — itemized rows confirmed.)
+- [ ] Once itemized QR data is confirmed, install the only missing Phase 3 native module (`expo-camera` via `npx expo install`), configure camera permission in `app.json`, bump `version` to `1.2.0`, verify with `npx expo-doctor` / `npx expo lint` / `npx tsc --noEmit`, and run one EAS Android build so all Phase 3 JS/UI ships via `eas update`.
+
+### Data model, sync, and Spending UI
+
+- [x] Extend SQLite (`PRAGMA user_version = 3`) with `expenses` (including optional `receiptInvoiceNumber` and attached `receiptItems` JSON), `expense_categories` (custom categories alongside built-in bilingual categories), and `monthly_budgets` (independent per `YYYY-MM` month for household total and optional per-category limits).
+- [x] Extend Google Drive sync (`schemaVersion: 1`, backward-compatible) with LWW conflict-aware merging for expenses, custom categories, and monthly budgets, plus localized RSD currency formatting and bilingual (`sr`/`en`) copy.
+- [x] Add the 4th bottom tab (`Troškovi` / `Spending` with matching monochrome tab icon) featuring month switcher, household + per-category budget progress bars, expense list grouped by date, and add/edit/delete expense and budget modals.
+- [x] Only if itemized QR data is confirmed: add in-app QR scanner (`expo-camera` `CameraView` with `barcodeTypes: ['qr']`), duplicate-receipt detection by invoice number, and a review screen to import as one itemized expense or split by category.
+- [ ] Verify expenses, custom categories, independent monthly budgets, and receipt QR imports sync cleanly across both phones (including offline edits).
 
 ## Cleanup and improvements
 

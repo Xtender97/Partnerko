@@ -43,6 +43,7 @@ import {
   type TaskInput,
   type TaskItem,
 } from '@/storage/database';
+import { formatCreatedMeta } from '@/utils/author';
 import {
   formatRecurrenceLabel,
   formatTaskDateTime,
@@ -725,6 +726,10 @@ function TaskCard({
   const remindLabel = task.remindAt
     ? formatTaskDateTime(task.remindAt, language, dateLabels, { includeTime: true })
     : '';
+  const createdMeta = formatCreatedMeta(task.createdBy, task.createdAt, language, {
+    ...dateLabels,
+    addedPrefix: text.createdAddedPrefix,
+  });
 
   return (
     <View style={[styles.taskCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
@@ -817,6 +822,12 @@ function TaskCard({
               </View>
             ) : null}
           </View>
+        ) : null}
+
+        {createdMeta ? (
+          <Text numberOfLines={1} style={[styles.taskCreatedMeta, { color: theme.textMuted }]}>
+            {createdMeta}
+          </Text>
         ) : null}
       </Pressable>
 
@@ -980,6 +991,7 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   metaPillText: { fontSize: 11, fontWeight: '700' },
+  taskCreatedMeta: { fontSize: 12, lineHeight: 16, marginTop: 2 },
   removeButton: {
     width: 40,
     height: 46,
