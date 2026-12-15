@@ -19,6 +19,7 @@ import { syncShoppingList } from '@/services/google-drive';
 import {
   invalidatePushRegistrationCacheIfUnready,
   notifyPartnerDevices,
+  reconcileTaskReminders,
   registerForPushNotificationsAsync,
   type PartnerActivityEvent,
 } from '@/services/notifications';
@@ -30,6 +31,7 @@ import {
 import {
   getDriveConnection,
   getOrCreateDeviceId,
+  getTasks,
   hasPendingLocalChanges,
   saveSelectedShoppingListId,
 } from '@/storage/database';
@@ -117,6 +119,14 @@ export function SyncProvider({ children }: PropsWithChildren) {
         .catch(() => {});
     };
 
+    const reconcileLocalTaskReminders = () => {
+      void getTasks(db)
+        .then((tasks) => reconcileTaskReminders(tasks, language))
+        .catch(() => {});
+    };
+
+    reconcileLocalTaskReminders();
+
     const handleNotificationResponse = (response: Notifications.NotificationResponse) => {
       triggerSyncOnPush();
       const data = response.notification.request.content.data;
@@ -132,7 +142,10 @@ export function SyncProvider({ children }: PropsWithChildren) {
       }
     };
 
-    const receivedSub = Notifications.addNotificationReceivedListener(triggerSyncOnPush);
+    const receivedSub = Notifications.addNotificationReceivedListener(() => {
+      triggerSyncOnPush();
+      reconcileLocalTaskReminders();
+    });
     const responseSub = Notifications.addNotificationResponseReceivedListener(
       handleNotificationResponse,
     );
@@ -141,6 +154,7 @@ export function SyncProvider({ children }: PropsWithChildren) {
         void coordinator.flushPendingSync();
       } else if (nextState === 'active') {
         invalidatePushRegistrationCacheIfUnready();
+        reconcileLocalTaskReminders();
       }
     });
 
@@ -149,7 +163,7 @@ export function SyncProvider({ children }: PropsWithChildren) {
       responseSub.remove();
       appStateSub.remove();
     };
-  }, [coordinator, db]);
+  }, [coordinator, db, language]);
 
   const triggerFocusSync = useCallback(
     (options?: { requestNotificationPermission?: boolean }) => {

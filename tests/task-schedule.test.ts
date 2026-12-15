@@ -12,7 +12,11 @@ import {
   isSameInstant,
   type AlertPreset,
 } from '@/utils/task-schedule';
-import { advanceRecurringTaskDates } from '@/utils/tasks';
+import {
+  advanceRecurringTaskDates,
+  formatRecurrenceLabel,
+  isRecurrenceUnit,
+} from '@/utils/tasks';
 
 test('getDefaultTaskDateTime picks next whole hour today and 09:00 on other days', () => {
   const morningNow = new Date(2026, 11, 10, 14, 25, 0, 0);
@@ -125,4 +129,84 @@ test('isSameInstant matches identical instants regardless of ISO format', () => 
     false,
   );
   assert.equal(isSameInstant(null, '2026-12-10T18:00:00.000Z'), false);
+});
+
+test('isRecurrenceUnit validates day, week, and month only', () => {
+  assert.equal(isRecurrenceUnit('day'), true);
+  assert.equal(isRecurrenceUnit('week'), true);
+  assert.equal(isRecurrenceUnit('month'), true);
+  assert.equal(isRecurrenceUnit(null), false);
+  assert.equal(isRecurrenceUnit('year'), false);
+  assert.equal(isRecurrenceUnit(''), false);
+});
+
+test('advanceRecurringTaskDates handles daily and custom-day intervals across boundaries and overdue gaps', () => {
+  const dailyDue = new Date(2026, 11, 15, 9, 30, 0, 0).toISOString();
+  const dailyRemind = computeAlertTimestamp(dailyDue, '15m_before');
+  assert.ok(dailyRemind);
+
+  const onTimeAdvance = advanceRecurringTaskDates({
+    dueAt: dailyDue,
+    remindAt: dailyRemind,
+    recurrenceUnit: 'day',
+    recurrenceInterval: 1,
+    now: new Date(2026, 11, 15, 9, 45, 0, 0),
+  });
+  const nextDailyDue = new Date(onTimeAdvance.dueAt);
+  assert.equal(nextDailyDue.getFullYear(), 2026);
+  assert.equal(nextDailyDue.getMonth(), 11);
+  assert.equal(nextDailyDue.getDate(), 16);
+  assert.equal(nextDailyDue.getHours(), 9);
+  assert.equal(nextDailyDue.getMinutes(), 30);
+  assert.ok(onTimeAdvance.remindAt);
+  assert.equal(inferAlertPreset(onTimeAdvance.dueAt, onTimeAdvance.remindAt), '15m_before');
+
+  const overdueAdvance = advanceRecurringTaskDates({
+    dueAt: dailyDue,
+    remindAt: dailyDue,
+    recurrenceUnit: 'day',
+    recurrenceInterval: 1,
+    now: new Date(2026, 11, 20, 10, 0, 0, 0),
+  });
+  const skippedDue = new Date(overdueAdvance.dueAt);
+  assert.equal(skippedDue.getFullYear(), 2026);
+  assert.equal(skippedDue.getMonth(), 11);
+  assert.equal(skippedDue.getDate(), 21);
+  assert.equal(skippedDue.getHours(), 9);
+  assert.equal(skippedDue.getMinutes(), 30);
+  assert.equal(inferAlertPreset(overdueAdvance.dueAt, overdueAdvance.remindAt), 'at_due');
+
+  const yearEndDue = new Date(2026, 11, 30, 20, 0, 0, 0).toISOString();
+  const yearEndCustomRemind = new Date(2026, 11, 30, 18, 0, 0, 0).toISOString();
+  const everyThreeDays = advanceRecurringTaskDates({
+    dueAt: yearEndDue,
+    remindAt: yearEndCustomRemind,
+    recurrenceUnit: 'day',
+    recurrenceInterval: 3,
+    now: new Date(2026, 11, 30, 21, 0, 0, 0),
+  });
+  const janDue = new Date(everyThreeDays.dueAt);
+  assert.equal(janDue.getFullYear(), 2027);
+  assert.equal(janDue.getMonth(), 0);
+  assert.equal(janDue.getDate(), 2);
+  assert.equal(janDue.getHours(), 20);
+  assert.ok(everyThreeDays.remindAt);
+  const janRemind = new Date(everyThreeDays.remindAt);
+  assert.equal(janRemind.getFullYear(), 2027);
+  assert.equal(janRemind.getMonth(), 0);
+  assert.equal(janRemind.getDate(), 2);
+  assert.equal(janRemind.getHours(), 18);
+});
+
+test('formatRecurrenceLabel formats daily and custom-day intervals in sr and en', () => {
+  assert.equal(formatRecurrenceLabel('day', 1, 'sr'), 'Dnevno');
+  assert.equal(formatRecurrenceLabel('day', 2, 'sr'), 'Na 2 dana');
+  assert.equal(formatRecurrenceLabel('day', 5, 'sr'), 'Na 5 dana');
+  assert.equal(formatRecurrenceLabel('day', 11, 'sr'), 'Na 11 dana');
+  assert.equal(formatRecurrenceLabel('day', 21, 'sr'), 'Na 21 dan');
+  assert.equal(formatRecurrenceLabel('day', 22, 'sr'), 'Na 22 dana');
+
+  assert.equal(formatRecurrenceLabel('day', 1, 'en'), 'Daily');
+  assert.equal(formatRecurrenceLabel('day', 2, 'en'), 'Every 2 days');
+  assert.equal(formatRecurrenceLabel('day', 10, 'en'), 'Every 10 days');
 });

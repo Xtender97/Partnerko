@@ -6,7 +6,11 @@ import {
   inferAlertPreset,
 } from '@/utils/task-schedule';
 
-export type RecurrenceUnit = 'week' | 'month';
+export type RecurrenceUnit = 'day' | 'week' | 'month';
+
+export function isRecurrenceUnit(value: unknown): value is RecurrenceUnit {
+  return value === 'day' || value === 'week' || value === 'month';
+}
 
 export interface TaskRecurrence {
   unit: RecurrenceUnit;
@@ -15,7 +19,7 @@ export interface TaskRecurrence {
 
 export const MIN_RECURRENCE_INTERVAL = 1;
 export const MAX_RECURRENCE_INTERVAL = 24;
-const MAX_RECURRENCE_ADVANCE_STEPS = 500;
+const MAX_RECURRENCE_ADVANCE_STEPS = 3650;
 
 function toLocalDateKey(date: Date): string {
   const year = date.getFullYear();
@@ -33,7 +37,7 @@ export function clampRecurrenceInterval(interval: number): number {
 }
 
 /**
- * Adds `interval` weeks or calendar months to `date` in local time,
+ * Adds `interval` days, weeks, or calendar months to `date` in local time,
  * clamping month-end days (e.g. Jan 31 + 1 month -> Feb 28/29).
  */
 export function addRecurrenceInterval(
@@ -42,6 +46,12 @@ export function addRecurrenceInterval(
   interval: number,
 ): Date {
   const safeInterval = Math.max(1, Math.trunc(interval));
+  if (unit === 'day') {
+    const next = new Date(date.getTime());
+    next.setDate(next.getDate() + safeInterval);
+    return next;
+  }
+
   if (unit === 'week') {
     const next = new Date(date.getTime());
     next.setDate(next.getDate() + safeInterval * 7);
@@ -192,10 +202,16 @@ export function formatRecurrenceLabel(
 
   if (language === 'sr') {
     if (count === 1) {
-      return unit === 'week' ? 'Nedeljno' : 'Mesečno';
+      return unit === 'day' ? 'Dnevno' : unit === 'week' ? 'Nedeljno' : 'Mesečno';
     }
     const mod10 = count % 10;
     const mod100 = count % 100;
+    if (unit === 'day') {
+      if (mod10 === 1 && mod100 !== 11) {
+        return `Na ${count} dan`;
+      }
+      return `Na ${count} dana`;
+    }
     if (unit === 'week') {
       if (mod10 === 1 && mod100 !== 11) {
         return `Na ${count} nedelju`;
@@ -215,9 +231,13 @@ export function formatRecurrenceLabel(
   }
 
   if (count === 1) {
-    return unit === 'week' ? 'Weekly' : 'Monthly';
+    return unit === 'day' ? 'Daily' : unit === 'week' ? 'Weekly' : 'Monthly';
   }
-  return unit === 'week' ? `Every ${count} weeks` : `Every ${count} months`;
+  return unit === 'day'
+    ? `Every ${count} days`
+    : unit === 'week'
+      ? `Every ${count} weeks`
+      : `Every ${count} months`;
 }
 
 export function formatTaskDateTime(

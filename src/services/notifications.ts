@@ -22,11 +22,16 @@ import { Linking, Platform } from 'react-native';
 import type { Language } from '@/constants/translations';
 import type { SharedDeviceRegistration } from '@/services/google-drive';
 import type { TaskItem } from '@/storage/database';
+import {
+  buildTaskReminderPlan,
+  MAX_SCHEDULED_TASK_NOTIFICATIONS_ANDROID,
+  MAX_SCHEDULED_TASK_NOTIFICATIONS_IOS,
+  TASK_REMINDER_PREFIX,
+  type PlannedTaskReminder,
+} from '@/utils/task-reminders';
 
 const EXPO_PUSH_ENDPOINT = 'https://exp.host/--/api/v2/push/send';
 const DEFAULT_CHANNEL_ID = 'default';
-const TASK_REMINDER_PREFIX = 'partnerko-task-';
-const MIN_REMINDER_LEAD_MS = 5_000;
 const ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS =
   'android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS';
 const ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS =
@@ -381,14 +386,40 @@ function getPushCategoryType(
     : 'shopping_update';
 }
 
-export async function reconcileTaskReminders(
-  tasks: TaskItem[],
-  language: Language,
-): Promise<{
+export interface ReconcileTaskRemindersResult {
   scheduledCount: number;
   permissionGranted: boolean;
   exactAlarmGranted: boolean;
-}> {
+}
+
+let reconcileQueue: Promise<unknown> = Promise.resolve();
+
+function getTaskReminderNotificationTitle(
+  kind: PlannedTaskReminder['kind'],
+  language: Language,
+): string {
+  if (kind === 'primary') {
+    return language === 'sr' ? 'Podsetnik za zadatak' : 'Task reminder';
+  }
+  return language === 'sr' ? 'Zadatak kasni' : 'Overdue task';
+}
+
+export function reconcileTaskReminders(
+  tasks: TaskItem[],
+  language: Language,
+): Promise<ReconcileTaskRemindersResult> {
+  const run = reconcileQueue.then(() => reconcileTaskRemindersInternal(tasks, language));
+  reconcileQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+async function reconcileTaskRemindersInternal(
+  tasks: TaskItem[],
+  language: Language,
+): Promise<ReconcileTaskRemindersResult> {
   if (Platform.OS === 'web') {
     return { scheduledCount: 0, permissionGranted: false, exactAlarmGranted: false };
   }
@@ -404,21 +435,14 @@ export async function reconcileTaskReminders(
     const exactAlarm = await getExactAlarmStatus();
     const exactAlarmGranted = Platform.OS !== 'android' || exactAlarm.status === 'granted';
 
-    const nowThreshold = Date.now() + MIN_REMINDER_LEAD_MS;
-    const desiredById = new Map<string, TaskItem & { remindAt: string }>();
-    for (const task of tasks) {
-      if (task.completedAt !== null || !task.remindAt) {
-        continue;
-      }
-      const remindMs = Date.parse(task.remindAt);
-      if (!Number.isFinite(remindMs) || remindMs <= nowThreshold) {
-        continue;
-      }
-      desiredById.set(`${TASK_REMINDER_PREFIX}${task.id}`, {
-        ...task,
-        remindAt: task.remindAt,
-      });
-    }
+    const maxScheduled =
+      Platform.OS === 'ios'
+        ? MAX_SCHEDULED_TASK_NOTIFICATIONS_IOS
+        : MAX_SCHEDULED_TASK_NOTIFICATIONS_ANDROID;
+    const plan = buildTaskReminderPlan(tasks, { maxScheduled });
+    const desiredById = new Map<string, PlannedTaskReminder>(
+      plan.map((item) => [item.identifier, item]),
+    );
 
     const scheduled = await getAllScheduledNotificationsAsync();
     const keptIdentifiers = new Set<string>();
@@ -433,8 +457,9 @@ export async function reconcileTaskReminders(
         desired !== undefined &&
         typeof data === 'object' &&
         data !== null &&
-        data.remindAt === desired.remindAt &&
-        data.title === desired.title &&
+        data.reminderKind === desired.kind &&
+        data.scheduleKey === desired.scheduleKey &&
+        data.title === desired.taskTitle &&
         data.language === language &&
         data.delivery === 'alarmClock' &&
         data.exactAlarm === exactAlarmGranted;
@@ -446,33 +471,44 @@ export async function reconcileTaskReminders(
       }
     }
 
-    for (const [identifier, task] of desiredById.entries()) {
+    for (const [identifier, item] of desiredById.entries()) {
       if (keptIdentifiers.has(identifier)) {
         continue;
       }
-      const triggerDate = new Date(Date.parse(task.remindAt));
+      const trigger =
+        item.trigger.type === 'daily'
+          ? {
+              type: SchedulableTriggerInputTypes.DAILY,
+              hour: item.trigger.hour,
+              minute: item.trigger.minute,
+              channelId: DEFAULT_CHANNEL_ID,
+              delivery: 'alarmClock' as const,
+            }
+          : {
+              type: SchedulableTriggerInputTypes.DATE,
+              date: new Date(Date.parse(item.trigger.timestampIso)),
+              channelId: DEFAULT_CHANNEL_ID,
+              delivery: 'alarmClock' as const,
+            };
+
       await scheduleNotificationAsync({
         identifier,
         content: {
-          title: language === 'sr' ? 'Podsetnik za zadatak' : 'Task reminder',
-          body: task.title,
+          title: getTaskReminderNotificationTitle(item.kind, language),
+          body: item.taskTitle,
           sound: 'default',
           data: {
             type: 'task_reminder',
-            taskId: task.id,
-            remindAt: task.remindAt,
-            title: task.title,
+            taskId: item.taskId,
+            reminderKind: item.kind,
+            scheduleKey: item.scheduleKey,
+            title: item.taskTitle,
             language,
             delivery: 'alarmClock',
             exactAlarm: exactAlarmGranted,
           },
         },
-        trigger: {
-          type: SchedulableTriggerInputTypes.DATE,
-          date: triggerDate,
-          channelId: DEFAULT_CHANNEL_ID,
-          delivery: 'alarmClock',
-        },
+        trigger,
       });
     }
 

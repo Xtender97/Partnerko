@@ -25,7 +25,9 @@ import {
   getShoppingItems,
   getShoppingLists,
   getSyncLocalSnapshot,
+  getTasks,
   saveDriveConnection,
+  toggleTaskCompletion,
   updateShoppingList,
   upsertMonthlyBudget,
 } from '@/storage/database';
@@ -781,5 +783,98 @@ test('syncs multiple shoppingLists with LWW conflict resolution and skips unchan
     assert.equal(testDb.runAsyncCalls, 0);
   } finally {
     testDb.close();
+  }
+});
+
+test('daily and custom-day recurring tasks persist, advance on completion, and round-trip through Drive sync', async () => {
+  const testDb1 = await createTestDatabase();
+  const testDb2 = await createTestDatabase();
+  try {
+    const db1 = testDb1.asSQLiteDatabase();
+    const db2 = testDb2.asSQLiteDatabase();
+    await saveDriveConnection(db1, {
+      fileId: 'file-1',
+      accountEmail: 'alex@example.com',
+      webViewLink: 'https://drive.google.com/file/d/file-1/view',
+    });
+    await saveDriveConnection(db2, {
+      fileId: 'file-1',
+      accountEmail: 'partner@example.com',
+      webViewLink: 'https://drive.google.com/file/d/file-1/view',
+    });
+
+    const dailyTask = await createTask(db1, {
+      title: 'Popij vitamine',
+      dueAt: '2026-12-15T08:00:00.000Z',
+      remindAt: '2026-12-15T08:00:00.000Z',
+      recurrenceUnit: 'day',
+      recurrenceInterval: 1,
+    });
+    const customDayTask = await createTask(db1, {
+      title: 'Zalij cveće',
+      dueAt: '2026-12-15T18:00:00.000Z',
+      remindAt: '2026-12-15T17:45:00.000Z',
+      recurrenceUnit: 'day',
+      recurrenceInterval: 3,
+    });
+
+    assert.equal(dailyTask.recurrenceUnit, 'day');
+    assert.equal(dailyTask.recurrenceInterval, 1);
+    assert.equal(customDayTask.recurrenceUnit, 'day');
+    assert.equal(customDayTask.recurrenceInterval, 3);
+
+    const toggled = await toggleTaskCompletion(
+      db1,
+      dailyTask.id,
+      new Date('2026-12-15T09:00:00.000Z'),
+    );
+    assert.ok(toggled);
+    assert.equal(toggled.advancedRecurring, true);
+    assert.equal(toggled.task.recurrenceUnit, 'day');
+    assert.equal(toggled.task.recurrenceInterval, 1);
+    assert.equal(toggled.task.dueAt, '2026-12-16T08:00:00.000Z');
+    assert.equal(toggled.task.remindAt, '2026-12-16T08:00:00.000Z');
+
+    const server = new MockDriveServer(shoppingListContents([], [], [], [], [], [], []));
+    const { access: access1 } = createAccess('alex@example.com');
+    const sync1 = await runDriveSync(
+      db1,
+      { localDevice: { deviceId: 'dev-1', pushToken: null, language: 'sr' } },
+      {
+        fetchImpl: server.getFetch(),
+        getDriveAccessForSync: async () => access1,
+        computeHash: computeNodeHash,
+      },
+    );
+    assert.ok(sync1);
+
+    const parsedRemote = parseSharedShoppingFile(JSON.parse(server.content) as unknown);
+    assert.equal(parsedRemote.tasks.length, 2);
+
+    const { access: access2 } = createAccess('partner@example.com');
+    const sync2 = await runDriveSync(
+      db2,
+      { localDevice: { deviceId: 'dev-2', pushToken: null, language: 'en' } },
+      {
+        fetchImpl: server.getFetch(),
+        getDriveAccessForSync: async () => access2,
+        computeHash: computeNodeHash,
+      },
+    );
+    assert.ok(sync2);
+
+    const db2Tasks = await getTasks(db2);
+    const syncedDaily = db2Tasks.find((t) => t.id === dailyTask.id);
+    const syncedCustom = db2Tasks.find((t) => t.id === customDayTask.id);
+    assert.ok(syncedDaily);
+    assert.equal(syncedDaily.recurrenceUnit, 'day');
+    assert.equal(syncedDaily.recurrenceInterval, 1);
+    assert.equal(syncedDaily.dueAt, '2026-12-16T08:00:00.000Z');
+    assert.ok(syncedCustom);
+    assert.equal(syncedCustom.recurrenceUnit, 'day');
+    assert.equal(syncedCustom.recurrenceInterval, 3);
+  } finally {
+    testDb1.close();
+    testDb2.close();
   }
 });

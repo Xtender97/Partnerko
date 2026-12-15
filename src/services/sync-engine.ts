@@ -34,7 +34,7 @@ import {
   roundRsdAmount,
   type ReceiptLineItem,
 } from '@/utils/spending';
-import { clampRecurrenceInterval } from '@/utils/tasks';
+import { clampRecurrenceInterval, isRecurrenceUnit } from '@/utils/tasks';
 
 export const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 export const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
@@ -328,8 +328,7 @@ function parseSharedTasks(value: unknown): SharedTaskItem[] {
       !(
         task.recurrenceUnit === null ||
         task.recurrenceUnit === undefined ||
-        task.recurrenceUnit === 'week' ||
-        task.recurrenceUnit === 'month'
+        isRecurrenceUnit(task.recurrenceUnit)
       ) ||
       !(
         task.recurrenceInterval === null ||
@@ -352,10 +351,7 @@ function parseSharedTasks(value: unknown): SharedTaskItem[] {
     }
     ids.add(task.id);
 
-    const recurrenceUnit =
-      task.recurrenceUnit === 'week' || task.recurrenceUnit === 'month'
-        ? task.recurrenceUnit
-        : null;
+    const recurrenceUnit = isRecurrenceUnit(task.recurrenceUnit) ? task.recurrenceUnit : null;
     const recurrenceInterval = recurrenceUnit
       ? clampRecurrenceInterval(
           typeof task.recurrenceInterval === 'number' ? task.recurrenceInterval : 1,

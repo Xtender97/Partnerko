@@ -17,6 +17,7 @@ import {
 import {
   advanceRecurringTaskDates,
   clampRecurrenceInterval,
+  isRecurrenceUnit,
   type RecurrenceUnit,
 } from '@/utils/tasks';
 
@@ -1006,7 +1007,7 @@ export async function getOrCreateDeviceId(db: SQLiteDatabase): Promise<string> {
 }
 
 function normalizeRecurrenceUnit(value: string | null): RecurrenceUnit | null {
-  return value === 'week' || value === 'month' ? value : null;
+  return isRecurrenceUnit(value) ? value : null;
 }
 
 function mapTaskRow(row: TaskRow): TaskItem {
@@ -1042,10 +1043,7 @@ function normalizeTaskInput(input: TaskInput) {
   const notes = trimmedNotes.length > 0 ? trimmedNotes : null;
   const dueAt = input.dueAt ?? null;
   const remindAt = input.remindAt ?? null;
-  const recurrenceUnit =
-    input.recurrenceUnit === 'week' || input.recurrenceUnit === 'month'
-      ? input.recurrenceUnit
-      : null;
+  const recurrenceUnit = normalizeRecurrenceUnit(input.recurrenceUnit ?? null);
   const recurrenceInterval = recurrenceUnit
     ? clampRecurrenceInterval(input.recurrenceInterval ?? 1)
     : null;

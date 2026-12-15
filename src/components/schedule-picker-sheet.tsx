@@ -34,7 +34,7 @@ import {
   type RecurrenceUnit,
 } from '@/utils/tasks';
 
-type RecurrencePreset = 'none' | 'weekly' | 'monthly' | 'quarterly' | 'custom';
+type RecurrencePreset = 'none' | 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'custom';
 
 export interface SchedulePickerResult {
   dateTimeIso: string;
@@ -60,6 +60,9 @@ function presetFromRecurrence(
     return { preset: 'none', unit: 'week', interval: 1 };
   }
   const safeInterval = clampRecurrenceInterval(interval);
+  if (unit === 'day' && safeInterval === 1) {
+    return { preset: 'daily', unit: 'day', interval: 1 };
+  }
   if (unit === 'week' && safeInterval === 1) {
     return { preset: 'weekly', unit: 'week', interval: 1 };
   }
@@ -134,13 +137,15 @@ function SchedulePickerSheetBody({
   const resolvedRecurrence: { unit: RecurrenceUnit | null; interval: number | null } =
     mode !== 'due' || recurrencePreset === 'none'
       ? { unit: null, interval: null }
-      : recurrencePreset === 'weekly'
-        ? { unit: 'week', interval: 1 }
-        : recurrencePreset === 'monthly'
-          ? { unit: 'month', interval: 1 }
-          : recurrencePreset === 'quarterly'
-            ? { unit: 'month', interval: 3 }
-            : { unit: customUnit, interval: customInterval };
+      : recurrencePreset === 'daily'
+        ? { unit: 'day', interval: 1 }
+        : recurrencePreset === 'weekly'
+          ? { unit: 'week', interval: 1 }
+          : recurrencePreset === 'monthly'
+            ? { unit: 'month', interval: 1 }
+            : recurrencePreset === 'quarterly'
+              ? { unit: 'month', interval: 3 }
+              : { unit: customUnit, interval: customInterval };
 
   const recurrenceSummary =
     formatRecurrenceLabel(resolvedRecurrence.unit, resolvedRecurrence.interval, language) ??
@@ -452,6 +457,11 @@ function SchedulePickerSheetBody({
                       onPress={() => selectRecurrencePreset('none')}
                     />
                     <RepeatChip
+                      label={text.taskRecurrenceDaily}
+                      selected={recurrencePreset === 'daily'}
+                      onPress={() => selectRecurrencePreset('daily')}
+                    />
+                    <RepeatChip
                       label={text.taskRecurrenceWeekly}
                       selected={recurrencePreset === 'weekly'}
                       onPress={() => selectRecurrencePreset('weekly')}
@@ -514,6 +524,11 @@ function SchedulePickerSheetBody({
                         </Pressable>
                       </View>
                       <View style={styles.repeatChipRow}>
+                        <RepeatChip
+                          label={text.taskRecurrenceDaysUnit}
+                          selected={customUnit === 'day'}
+                          onPress={() => setCustomUnit('day')}
+                        />
                         <RepeatChip
                           label={text.taskRecurrenceWeeksUnit}
                           selected={customUnit === 'week'}

@@ -7,6 +7,7 @@ import {
   ActivityIndicator,
   AppState,
   Linking,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -79,6 +80,7 @@ export default function TasksScreen() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [editorVisible, setEditorVisible] = useState(false);
   const [editingTask, setEditingTask] = useState<TaskItem | null>(null);
+  const [pendingDeleteTask, setPendingDeleteTask] = useState<TaskItem | null>(null);
   const [undoBanner, setUndoBanner] = useState<RecurringUndoBanner | null>(null);
   const [notificationStatus, setNotificationStatus] =
     useState<NotificationPermissionState>('undetermined');
@@ -318,6 +320,7 @@ export default function TasksScreen() {
     try {
       await removeTask(db, taskId);
       setUndoBanner((prev) => (prev?.taskId === taskId ? null : prev));
+      setPendingDeleteTask(null);
       setEditorVisible(false);
       setEditingTask(null);
       await refreshTasks();
@@ -669,7 +672,7 @@ export default function TasksScreen() {
                 key={task.id}
                 language={language}
                 onEdit={openEditTaskModal}
-                onRemove={(id) => void handleDeleteTask(id)}
+                onRemove={setPendingDeleteTask}
                 onToggle={(target) => void handleToggleTask(target)}
                 task={task}
                 text={text}
@@ -710,7 +713,7 @@ export default function TasksScreen() {
                   key={task.id}
                   language={language}
                   onEdit={openEditTaskModal}
-                  onRemove={(id) => void handleDeleteTask(id)}
+                  onRemove={setPendingDeleteTask}
                   onToggle={(target) => void handleToggleTask(target)}
                   task={task}
                   text={text}
@@ -732,6 +735,78 @@ export default function TasksScreen() {
         task={editingTask}
         visible={editorVisible}
       />
+
+      <Modal
+        animationType="fade"
+        onRequestClose={() => {
+          if (!isSaving) {
+            setPendingDeleteTask(null);
+          }
+        }}
+        transparent
+        visible={pendingDeleteTask !== null}>
+        <View style={styles.confirmOverlay}>
+          <Pressable
+            accessibilityLabel={text.taskCancelButton}
+            disabled={isSaving}
+            onPress={() => {
+              if (!isSaving) {
+                setPendingDeleteTask(null);
+              }
+            }}
+            style={styles.confirmBackdrop}
+          />
+          {pendingDeleteTask ? (
+            <View
+              style={[
+                styles.confirmModalCard,
+                { backgroundColor: theme.surface, borderColor: theme.border },
+              ]}>
+              <Text style={[styles.confirmModalTitle, { color: theme.error }]}>
+                {text.taskDeleteConfirmTitle}
+              </Text>
+              <Text numberOfLines={2} style={[styles.confirmModalTaskName, { color: theme.text }]}>
+                {pendingDeleteTask.title}
+              </Text>
+              <Text style={[styles.confirmModalBody, { color: theme.textSecondary }]}>
+                {text.taskDeleteConfirmBody}
+              </Text>
+              <View style={styles.confirmModalActions}>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={isSaving}
+                  onPress={() => setPendingDeleteTask(null)}
+                  style={({ pressed }) => [
+                    styles.confirmCancelButton,
+                    { backgroundColor: theme.background, borderColor: theme.border },
+                    isSaving && styles.disabled,
+                    pressed && styles.pressed,
+                  ]}>
+                  <Text style={[styles.confirmCancelText, { color: theme.text }]}>
+                    {text.taskCancelButton}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={isSaving}
+                  onPress={() => void handleDeleteTask(pendingDeleteTask.id)}
+                  style={({ pressed }) => [
+                    styles.confirmDeleteButton,
+                    { backgroundColor: theme.error },
+                    isSaving && styles.disabled,
+                    pressed && styles.pressed,
+                  ]}>
+                  {isSaving ? (
+                    <ActivityIndicator color="#FFFFFF" size="small" />
+                  ) : (
+                    <Text style={styles.confirmDeleteText}>{text.taskDeleteConfirmButton}</Text>
+                  )}
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -743,7 +818,7 @@ interface TaskCardProps {
   dateLabels: { today: string; tomorrow: string; yesterday: string };
   onToggle: (task: TaskItem) => void;
   onEdit: (task: TaskItem) => void;
-  onRemove: (taskId: string) => void;
+  onRemove: (task: TaskItem) => void;
 }
 
 function TaskCard({
@@ -886,7 +961,7 @@ function TaskCard({
       <Pressable
         accessibilityLabel={`${text.tasksRemoveAccessibility}: ${task.title}`}
         accessibilityRole="button"
-        onPress={() => onRemove(task.id)}
+        onPress={() => onRemove(task)}
         style={({ pressed }) => [styles.removeButton, pressed && styles.pressed]}>
         <SymbolView
           name={{ ios: 'xmark', android: 'close', web: 'close' }}
@@ -1091,6 +1166,45 @@ const styles = StyleSheet.create({
   retryText: { fontSize: 13, fontWeight: '700' },
   loading: { marginTop: 25 },
   completedDivider: { height: 1, marginTop: 27, marginBottom: 20 },
+  confirmOverlay: {
+    ...StyleSheet.absoluteFill,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  confirmBackdrop: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+  },
+  confirmModalCard: {
+    width: '100%',
+    maxWidth: 380,
+    borderWidth: 1,
+    borderRadius: 22,
+    padding: 20,
+    gap: 10,
+  },
+  confirmModalTitle: { fontSize: 17, fontWeight: '700' },
+  confirmModalTaskName: { fontSize: 15, fontWeight: '700', lineHeight: 21 },
+  confirmModalBody: { fontSize: 13, lineHeight: 19 },
+  confirmModalActions: { flexDirection: 'row', gap: 10, marginTop: 6 },
+  confirmCancelButton: {
+    flex: 1,
+    minHeight: 44,
+    borderWidth: 1,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  confirmCancelText: { fontSize: 14, fontWeight: '600' },
+  confirmDeleteButton: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  confirmDeleteText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
   disabled: { opacity: 0.45 },
   pressed: { opacity: 0.75 },
 });

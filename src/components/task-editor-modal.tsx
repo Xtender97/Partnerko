@@ -118,6 +118,7 @@ function TaskEditorForm({
       ? clampRecurrenceInterval(task.recurrenceInterval)
       : null,
   );
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
 
   const dateLabels = {
@@ -469,20 +470,67 @@ function TaskEditorForm({
           </View>
 
           {task && onDelete ? (
-            <Pressable
-              accessibilityRole="button"
-              disabled={isSaving}
-              onPress={() => void onDelete(task.id)}
-              style={({ pressed }) => [
-                styles.deleteButton,
-                { backgroundColor: theme.errorSurface, borderColor: theme.errorSurface },
-                isSaving && styles.disabled,
-                pressed && styles.pressed,
-              ]}>
-              <Text style={[styles.deleteButtonText, { color: theme.error }]}>
-                {text.taskDeleteButton}
-              </Text>
-            </Pressable>
+            confirmingDelete ? (
+              <View
+                style={[
+                  styles.confirmCard,
+                  { backgroundColor: theme.errorSurface, borderColor: theme.error },
+                ]}>
+                <Text style={[styles.confirmTitle, { color: theme.error }]}>
+                  {text.taskDeleteConfirmTitle}
+                </Text>
+                <Text style={[styles.confirmBody, { color: theme.text }]}>
+                  {text.taskDeleteConfirmBody}
+                </Text>
+                <View style={styles.confirmActions}>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={isSaving}
+                    onPress={() => setConfirmingDelete(false)}
+                    style={({ pressed }) => [
+                      styles.confirmCancelButton,
+                      { backgroundColor: theme.surface, borderColor: theme.border },
+                      isSaving && styles.disabled,
+                      pressed && styles.pressed,
+                    ]}>
+                    <Text style={[styles.confirmCancelText, { color: theme.text }]}>
+                      {text.taskCancelButton}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={isSaving}
+                    onPress={() => void onDelete(task.id)}
+                    style={({ pressed }) => [
+                      styles.confirmDeleteButton,
+                      { backgroundColor: theme.error },
+                      isSaving && styles.disabled,
+                      pressed && styles.pressed,
+                    ]}>
+                    {isSaving ? (
+                      <ActivityIndicator color="#FFFFFF" size="small" />
+                    ) : (
+                      <Text style={styles.confirmDeleteText}>{text.taskDeleteConfirmButton}</Text>
+                    )}
+                  </Pressable>
+                </View>
+              </View>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                disabled={isSaving}
+                onPress={() => setConfirmingDelete(true)}
+                style={({ pressed }) => [
+                  styles.deleteButton,
+                  { backgroundColor: theme.errorSurface, borderColor: theme.errorSurface },
+                  isSaving && styles.disabled,
+                  pressed && styles.pressed,
+                ]}>
+                <Text style={[styles.deleteButtonText, { color: theme.error }]}>
+                  {text.taskDeleteButton}
+                </Text>
+              </Pressable>
+            )
           ) : null}
         </ScrollView>
       </KeyboardAvoidingView>
@@ -661,6 +709,34 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   deleteButtonText: { fontSize: 15, fontWeight: '700' },
+  confirmCard: {
+    borderWidth: 1,
+    borderRadius: 18,
+    padding: 16,
+    gap: 10,
+    marginTop: 4,
+  },
+  confirmTitle: { fontSize: 15, fontWeight: '700' },
+  confirmBody: { fontSize: 13, lineHeight: 19 },
+  confirmActions: { flexDirection: 'row', gap: 10, marginTop: 4 },
+  confirmCancelButton: {
+    flex: 1,
+    minHeight: 42,
+    borderWidth: 1,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  confirmCancelText: { fontSize: 14, fontWeight: '600' },
+  confirmDeleteButton: {
+    flex: 1,
+    minHeight: 42,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  confirmDeleteText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
   alertOverlay: {
     ...StyleSheet.absoluteFill,
     zIndex: 20,

@@ -154,17 +154,22 @@ export interface Translation {
   taskReminderSyncNote: string;
   taskRecurrenceLabel: string;
   taskRecurrenceOneTime: string;
+  taskRecurrenceDaily: string;
   taskRecurrenceWeekly: string;
   taskRecurrenceMonthly: string;
   taskRecurrenceEveryThreeMonths: string;
   taskRecurrenceCustom: string;
   taskRecurrenceEveryPrefix: string;
+  taskRecurrenceDaysUnit: string;
   taskRecurrenceWeeksUnit: string;
   taskRecurrenceMonthsUnit: string;
   taskRecurrenceDueNote: string;
   taskSaveButton: string;
   taskCancelButton: string;
   taskDeleteButton: string;
+  taskDeleteConfirmTitle: string;
+  taskDeleteConfirmBody: string;
+  taskDeleteConfirmButton: string;
   taskDoneButton: string;
   taskAddDateTime: string;
   taskScheduleSheetTitle: string;
@@ -472,11 +477,13 @@ export const translations: Record<Language, Translation> = {
       'Partnerov telefon će zakazati ovaj lokalni podsetnik nakon sledeće sinhronizacije.',
     taskRecurrenceLabel: 'Ponavljanje',
     taskRecurrenceOneTime: 'Jednokratno',
+    taskRecurrenceDaily: 'Dnevno',
     taskRecurrenceWeekly: 'Nedeljno',
     taskRecurrenceMonthly: 'Mesečno',
     taskRecurrenceEveryThreeMonths: 'Na 3 meseca',
     taskRecurrenceCustom: 'Prilagođeno',
     taskRecurrenceEveryPrefix: 'Svakih',
+    taskRecurrenceDaysUnit: 'Dana',
     taskRecurrenceWeeksUnit: 'Nedelja',
     taskRecurrenceMonthsUnit: 'Meseci',
     taskRecurrenceDueNote:
@@ -484,6 +491,9 @@ export const translations: Record<Language, Translation> = {
     taskSaveButton: 'Sačuvaj',
     taskCancelButton: 'Otkaži',
     taskDeleteButton: 'Obriši zadatak',
+    taskDeleteConfirmTitle: 'Obrisati ovaj zadatak?',
+    taskDeleteConfirmBody: 'Zadatak i njegov podsetnik biće uklonjeni sa oba telefona.',
+    taskDeleteConfirmButton: 'Potvrdi brisanje',
     taskDoneButton: 'Gotovo',
     taskAddDateTime: 'Dodaj datum i vreme',
     taskScheduleSheetTitle: 'Datum i vreme',
@@ -794,11 +804,13 @@ export const translations: Record<Language, Translation> = {
       'Your partner’s phone will schedule this local reminder after its next sync.',
     taskRecurrenceLabel: 'Repeat',
     taskRecurrenceOneTime: 'One-time',
+    taskRecurrenceDaily: 'Daily',
     taskRecurrenceWeekly: 'Weekly',
     taskRecurrenceMonthly: 'Monthly',
     taskRecurrenceEveryThreeMonths: 'Every 3 months',
     taskRecurrenceCustom: 'Custom',
     taskRecurrenceEveryPrefix: 'Every',
+    taskRecurrenceDaysUnit: 'Days',
     taskRecurrenceWeeksUnit: 'Weeks',
     taskRecurrenceMonthsUnit: 'Months',
     taskRecurrenceDueNote:
@@ -806,6 +818,9 @@ export const translations: Record<Language, Translation> = {
     taskSaveButton: 'Save',
     taskCancelButton: 'Cancel',
     taskDeleteButton: 'Delete task',
+    taskDeleteConfirmTitle: 'Delete this task?',
+    taskDeleteConfirmBody: 'This task and its reminder will be removed from both phones.',
+    taskDeleteConfirmButton: 'Confirm delete',
     taskDoneButton: 'Done',
     taskAddDateTime: 'Add date/time',
     taskScheduleSheetTitle: 'Date & time',
