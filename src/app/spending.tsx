@@ -36,6 +36,8 @@ import {
   type MonthlyBudget,
 } from '@/storage/database';
 import { formatCreatedMeta } from '@/utils/author';
+import { buildCategorizationIndex } from '@/utils/expense-categorizer';
+import { isIpsReceiptReference } from '@/utils/ips-qr';
 import {
   BUILT_IN_CATEGORIES,
   calculateBudgetProgress,
@@ -49,7 +51,6 @@ import {
   roundRsdAmount,
   shiftMonthKey,
 } from '@/utils/spending';
-import { buildCategorizationIndex } from '@/utils/expense-categorizer';
 
 export default function SpendingScreen() {
   const db = useSQLiteContext();
@@ -276,7 +277,7 @@ export default function SpendingScreen() {
 
   const relatedReceiptExpenses = useMemo(() => {
     const invoiceNumber = editingExpense?.receiptInvoiceNumber;
-    if (!invoiceNumber) {
+    if (!invoiceNumber || isIpsReceiptReference(invoiceNumber)) {
       return [];
     }
     return expenses.filter((item) => item.receiptInvoiceNumber === invoiceNumber);
@@ -826,9 +827,11 @@ export default function SpendingScreen() {
                                       styles.receiptPillText,
                                       { color: theme.textSecondary },
                                     ]}>
-                                    {receiptItems
-                                      ? `${receiptItems.length} ${text.spendingReceiptItemsCount}`
-                                      : expense.receiptInvoiceNumber}
+                                    {isIpsReceiptReference(expense.receiptInvoiceNumber)
+                                      ? text.spendingIpsBillBadge
+                                      : receiptItems
+                                        ? `${receiptItems.length} ${text.spendingReceiptItemsCount}`
+                                        : expense.receiptInvoiceNumber}
                                   </Text>
                                 </View>
                               ) : null}

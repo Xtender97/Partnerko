@@ -208,6 +208,7 @@ export interface Translation {
   spendingSyncCompleted: string;
   spendingSyncFailed: string;
   spendingReceiptItemsCount: string;
+  spendingIpsBillBadge: string;
   spendingShowItems: string;
   spendingHideItems: string;
   spendingRemoveAccessibility: string;
@@ -232,6 +233,7 @@ export interface Translation {
   expenseNotesPlaceholder: string;
   expenseReceiptLinkedLabel: string;
   expenseFullReceiptTitle: string;
+  expenseIpsBillTitle: string;
   expenseReceiptWhole: string;
   expenseReceiptThisPart: string;
   expenseReceiptTotalLabel: string;
@@ -268,6 +270,17 @@ export interface Translation {
   receiptSplitSummaryTitle: string;
   receiptImportButton: string;
   receiptImportSplitButton: string;
+  ipsReviewTitle: string;
+  ipsBadgeLabel: string;
+  ipsAccountLabel: string;
+  ipsPurposeLabel: string;
+  ipsReferenceLabel: string;
+  ipsDuplicateWarning: string;
+  ipsMissingAmountHint: string;
+  ipsImportButton: string;
+  ipsInvalidQrError: string;
+  ipsUnsupportedKindError: string;
+  ipsUnsupportedCurrencyError: string;
   expenseCategoryAutoBadge: string;
   receiptMixedCategoriesHint: string;
   receiptSwitchToSplitButton: string;
@@ -512,7 +525,7 @@ export const translations: Record<Language, Translation> = {
     taskPrevMonthAccessibility: 'Prethodni mesec',
     taskNextMonthAccessibility: 'Sledeći mesec',
     spendingHeroTitle: 'Zajednički troškovi',
-    spendingHeroSubtitle: 'Praćenje potrošnje, mesečnih budžeta i fiskalnih računa.',
+    spendingHeroSubtitle: 'Praćenje potrošnje, mesečnih budžeta, fiskalnih i IPS računa.',
     spendingScanReceiptButton: 'Skeniraj račun',
     spendingAddButton: 'Dodaj trošak',
     spendingMonthTotalLabel: 'Potrošeno ovog meseca',
@@ -525,7 +538,7 @@ export const translations: Record<Language, Translation> = {
     spendingAllCategoriesFilter: 'Sve',
     spendingFilterClear: 'Prikaži sve',
     spendingNoExpensesTitle: 'Nema troškova za ovaj mesec',
-    spendingNoExpensesSubtitle: 'Dodaj trošak ručno ili skeniraj QR kod sa fiskalnog računa.',
+    spendingNoExpensesSubtitle: 'Dodaj trošak ručno ili skeniraj QR kod sa fiskalnog ili IPS računa.',
     spendingLoadError: 'Troškovi nisu mogli da se učitaju. Pokušajte ponovo.',
     spendingSaveError: 'Trošak nije sačuvan. Pokušajte ponovo.',
     spendingSyncDisconnected:
@@ -533,6 +546,7 @@ export const translations: Record<Language, Translation> = {
     spendingSyncCompleted: 'Troškovi i budžeti su sinhronizovani.',
     spendingSyncFailed: 'Sinhronizacija troškova nije uspela. Izmene su sačuvane na ovom telefonu.',
     spendingReceiptItemsCount: 'stavki sa računa',
+    spendingIpsBillBadge: 'IPS račun',
     spendingShowItems: 'Prikaži stavke',
     spendingHideItems: 'Sakrij stavke',
     spendingRemoveAccessibility: 'Obriši trošak',
@@ -557,6 +571,7 @@ export const translations: Record<Language, Translation> = {
     expenseNotesPlaceholder: 'Dodatni detalji…',
     expenseReceiptLinkedLabel: 'Povezan fiskalni račun',
     expenseFullReceiptTitle: 'Fiskalni račun',
+    expenseIpsBillTitle: 'IPS račun',
     expenseReceiptWhole: 'Ceo račun',
     expenseReceiptThisPart: 'Ovaj trošak',
     expenseReceiptTotalLabel: 'Ukupno',
@@ -569,8 +584,8 @@ export const translations: Record<Language, Translation> = {
     budgetMonthIndependentNote:
       'Budžet se podešava posebno za izabrani mesec i ne kopira se automatski u druge mesece.',
     budgetClearHint: 'Ostavi prazno za uklanjanje limita.',
-    receiptScannerTitle: 'Skeniraj fiskalni račun',
-    receiptScannerSubtitle: 'Usmeri kameru na QR kod sa srpskog fiskalnog računa.',
+    receiptScannerTitle: 'Skeniraj QR kod',
+    receiptScannerSubtitle: 'Usmeri kameru na QR kod sa fiskalnog računa ili IPS uplatnice.',
     receiptPermissionPrompt: 'Partnerku treba pristup kameri da bi skenirao QR kod sa računa.',
     receiptPermissionButton: 'Dozvoli kameru',
     receiptPermissionDenied:
@@ -581,7 +596,7 @@ export const translations: Record<Language, Translation> = {
     receiptTorchOn: 'Blic uključen',
     receiptTorchOff: 'Blic',
     receiptLoading: 'Proveravam račun kod Poreske uprave…',
-    receiptInvalidQrError: 'Ovaj QR kod nije link srpskog fiskalnog računa (suf.purs.gov.rs).',
+    receiptInvalidQrError: 'Ovaj QR kod nije srpski fiskalni račun niti NBS IPS kod za plaćanje.',
     receiptNetworkError:
       'Provera računa nije uspela. Proveri internet konekciju i pokušaj ponovo.',
     receiptInvalidPayloadError: 'Poreska uprava nije vratila validan račun za ovaj QR kod.',
@@ -597,6 +612,18 @@ export const translations: Record<Language, Translation> = {
     receiptSplitSummaryTitle: 'Zbir po kategorijama',
     receiptImportButton: 'Sačuvaj račun',
     receiptImportSplitButton: 'Sačuvaj po kategorijama',
+    ipsReviewTitle: 'Pregled IPS računa',
+    ipsBadgeLabel: 'NBS IPS',
+    ipsAccountLabel: 'Račun primaoca',
+    ipsPurposeLabel: 'Svrha',
+    ipsReferenceLabel: 'Poziv na broj',
+    ipsDuplicateWarning: 'Ovaj IPS račun je već zabeležen u izabranom mesecu.',
+    ipsMissingAmountHint: 'IPS kod nema upisan iznos — unesi iznos računa ispod.',
+    ipsImportButton: 'Sačuvaj račun',
+    ipsInvalidQrError: 'Ovaj NBS IPS QR kod nije ispravan ili mu nedostaju obavezni podaci.',
+    ipsUnsupportedKindError:
+      'Podržani su samo IPS QR kodovi sa računa i prodajnih mesta (K:PR, K:PT, K:EK).',
+    ipsUnsupportedCurrencyError: 'Podržani su samo IPS računi u RSD valuti.',
     expenseCategoryAutoBadge: 'Auto',
     receiptMixedCategoriesHint: 'Prepoznato više kategorija',
     receiptSwitchToSplitButton: 'Podeli po kategorijama',
@@ -839,8 +866,8 @@ export const translations: Record<Language, Translation> = {
     taskPrevMonthAccessibility: 'Previous month',
     taskNextMonthAccessibility: 'Next month',
     spendingHeroTitle: 'Shared spending',
-    spendingHeroSubtitle: 'Track household expenses, monthly budgets, and fiscal receipts.',
-    spendingScanReceiptButton: 'Scan receipt',
+    spendingHeroSubtitle: 'Track household expenses, monthly budgets, receipts, and IPS bills.',
+    spendingScanReceiptButton: 'Scan QR',
     spendingAddButton: 'Add expense',
     spendingMonthTotalLabel: 'Spent this month',
     spendingBudgetRemainingLabel: 'Left in budget',
@@ -852,7 +879,8 @@ export const translations: Record<Language, Translation> = {
     spendingAllCategoriesFilter: 'All',
     spendingFilterClear: 'Show all',
     spendingNoExpensesTitle: 'No expenses for this month',
-    spendingNoExpensesSubtitle: 'Add an expense manually or scan a fiscal receipt QR code.',
+    spendingNoExpensesSubtitle:
+      'Add an expense manually or scan a fiscal receipt or IPS bill QR code.',
     spendingLoadError: 'Could not load expenses. Please try again.',
     spendingSaveError: 'Could not save expense. Please try again.',
     spendingSyncDisconnected:
@@ -860,6 +888,7 @@ export const translations: Record<Language, Translation> = {
     spendingSyncCompleted: 'Expenses and budgets are up to date.',
     spendingSyncFailed: 'Expense sync failed. Your changes are saved on this phone.',
     spendingReceiptItemsCount: 'receipt items',
+    spendingIpsBillBadge: 'IPS bill',
     spendingShowItems: 'Show items',
     spendingHideItems: 'Hide items',
     spendingRemoveAccessibility: 'Delete expense',
@@ -884,6 +913,7 @@ export const translations: Record<Language, Translation> = {
     expenseNotesPlaceholder: 'Extra details…',
     expenseReceiptLinkedLabel: 'Linked fiscal receipt',
     expenseFullReceiptTitle: 'Fiscal receipt',
+    expenseIpsBillTitle: 'IPS bill',
     expenseReceiptWhole: 'Full receipt',
     expenseReceiptThisPart: 'This expense',
     expenseReceiptTotalLabel: 'Total',
@@ -896,8 +926,8 @@ export const translations: Record<Language, Translation> = {
     budgetMonthIndependentNote:
       'Budgets are set independently for the selected month and do not carry over automatically.',
     budgetClearHint: 'Leave empty to remove a limit.',
-    receiptScannerTitle: 'Scan fiscal receipt',
-    receiptScannerSubtitle: 'Point the camera at the QR code on a Serbian fiscal receipt.',
+    receiptScannerTitle: 'Scan QR code',
+    receiptScannerSubtitle: 'Point the camera at a Serbian fiscal receipt or NBS IPS bill QR code.',
     receiptPermissionPrompt: 'Partnerko needs camera access to scan receipt QR codes.',
     receiptPermissionButton: 'Allow camera',
     receiptPermissionDenied:
@@ -909,7 +939,7 @@ export const translations: Record<Language, Translation> = {
     receiptTorchOff: 'Flash',
     receiptLoading: 'Verifying receipt with Tax Authority…',
     receiptInvalidQrError:
-      'This QR code is not a Serbian fiscal receipt link (suf.purs.gov.rs).',
+      'This QR code is not a Serbian fiscal receipt or NBS IPS payment code.',
     receiptNetworkError:
       'Could not verify this receipt. Check your internet connection and try again.',
     receiptInvalidPayloadError: 'Tax Authority did not return a valid receipt for this QR code.',
@@ -925,6 +955,17 @@ export const translations: Record<Language, Translation> = {
     receiptSplitSummaryTitle: 'Totals by category',
     receiptImportButton: 'Save receipt',
     receiptImportSplitButton: 'Save split expenses',
+    ipsReviewTitle: 'Review IPS bill',
+    ipsBadgeLabel: 'NBS IPS',
+    ipsAccountLabel: 'Payee account',
+    ipsPurposeLabel: 'Purpose',
+    ipsReferenceLabel: 'Reference',
+    ipsDuplicateWarning: 'This IPS bill is already recorded in the selected month.',
+    ipsMissingAmountHint: 'This IPS code has no preset amount — enter the bill amount below.',
+    ipsImportButton: 'Save bill',
+    ipsInvalidQrError: 'This NBS IPS QR code is invalid or missing required payment fields.',
+    ipsUnsupportedKindError: 'Only IPS bill and merchant QR codes (K:PR, K:PT, K:EK) are supported.',
+    ipsUnsupportedCurrencyError: 'Only RSD IPS bills are supported.',
     expenseCategoryAutoBadge: 'Auto',
     receiptMixedCategoriesHint: 'Multiple categories detected',
     receiptSwitchToSplitButton: 'Split by category',

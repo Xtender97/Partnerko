@@ -1,3 +1,4 @@
+import type { ParsedIpsBill } from '@/utils/ips-qr';
 import {
   roundRsdAmount,
   type BuiltInCategoryId,
@@ -39,6 +40,12 @@ export interface ReceiptCategorizationResult {
   itemCategoryIds: string[];
   distinctCategoryCount: number;
   hasMixedCategories: boolean;
+  hasAutoMatch: boolean;
+}
+
+export interface IpsBillCategorizationResult {
+  categoryId: string;
+  source: 'history' | 'rule' | 'fallback';
   hasAutoMatch: boolean;
 }
 
@@ -320,11 +327,38 @@ const MERCHANT_RULES: readonly RuleCategorySpec[] = [
   },
   {
     categoryId: 'bills',
-    phrases: ['google one', 'postanska stedionica'],
-    exactTokens: ['eps', 'sbb', 'mts', 'yettel', 'a1', 'orion', 'eon', 'jkp', 'posta'],
+    phrases: [
+      'google one',
+      'postanska stedionica',
+      'eps snabdevanje',
+      'objedinjena naplata',
+      'poreska uprava',
+      'uprava javnih prihoda',
+      'gradska uprava',
+      'stambena zajednica',
+    ],
+    exactTokens: [
+      'eps',
+      'sbb',
+      'mts',
+      'yettel',
+      'yetel',
+      'a1',
+      'orion',
+      'eon',
+      'jkp',
+      'posta',
+      'ddor',
+      'wiener',
+      'uniqa',
+    ],
     prefixes: [
       'elektrodistribucij',
+      'elektroprivred',
       'infostan',
+      'informatik',
+      'komunal',
+      'cistoc',
       'telekom',
       'vodovod',
       'grejanj',
@@ -332,7 +366,13 @@ const MERCHANT_RULES: readonly RuleCategorySpec[] = [
       'srbijagas',
       'kirij',
       'stanarin',
+      'predskolsk',
+      'upravnik',
+      'supernov',
+      'telenor',
       'osiguranj',
+      'dunav',
+      'generali',
       'porez',
       'banka',
       'provizij',
@@ -843,5 +883,67 @@ export function categorizeFiscalReceipt(
     distinctCategoryCount: distinct.size,
     hasMixedCategories: distinct.size > 1,
     hasAutoMatch: merchantCategory !== null || hasItemMatch,
+  };
+}
+
+export function categorizeIpsBill(
+  bill: Pick<ParsedIpsBill, 'kind' | 'payeeName' | 'purpose'>,
+  index: CategorizationIndex = EMPTY_CATEGORIZATION_INDEX,
+): IpsBillCategorizationResult {
+  const normalizedPayee = normalizeExpenseText(bill.payeeName);
+  const payeeItemKey = normalizeItemKey(bill.payeeName);
+
+  const historyMatch =
+    (payeeItemKey ? index.byMerchant.get(payeeItemKey) : undefined) ??
+    (normalizedPayee ? index.byMerchant.get(normalizedPayee) : undefined) ??
+    (normalizedPayee ? index.byTitle.get(normalizedPayee) : undefined);
+
+  if (historyMatch) {
+    return {
+      categoryId: historyMatch,
+      source: 'history',
+      hasAutoMatch: true,
+    };
+  }
+
+  if (normalizedPayee) {
+    const payeeRule =
+      matchRuleSpecs(normalizedPayee, MERCHANT_RULES) ??
+      matchRuleSpecs(normalizedPayee, ITEM_RULES);
+    if (payeeRule) {
+      return {
+        categoryId: payeeRule,
+        source: 'rule',
+        hasAutoMatch: true,
+      };
+    }
+  }
+
+  const normalizedPurpose = normalizeExpenseText(bill.purpose ?? '');
+  if (normalizedPurpose) {
+    const purposeRule =
+      matchRuleSpecs(normalizedPurpose, MERCHANT_RULES) ??
+      matchRuleSpecs(normalizedPurpose, ITEM_RULES);
+    if (purposeRule) {
+      return {
+        categoryId: purposeRule,
+        source: 'rule',
+        hasAutoMatch: true,
+      };
+    }
+  }
+
+  if (bill.kind === 'PR') {
+    return {
+      categoryId: 'bills',
+      source: 'fallback',
+      hasAutoMatch: true,
+    };
+  }
+
+  return {
+    categoryId: 'other',
+    source: 'fallback',
+    hasAutoMatch: false,
   };
 }

@@ -27,6 +27,7 @@ import {
   categorizeManualExpense,
   type CategorizationIndex,
 } from '@/utils/expense-categorizer';
+import { isIpsReceiptReference } from '@/utils/ips-qr';
 import {
   CUSTOM_CATEGORY_COLORS,
   formatExpenseDateSection,
@@ -321,11 +322,12 @@ function ExpenseEditorForm({
           {expense &&
           (expense.receiptInvoiceNumber || (expense.receiptItems && expense.receiptItems.length > 0)) ? (
             (() => {
+              const isIpsBill = isIpsReceiptReference(expense.receiptInvoiceNumber);
               const receiptParts =
                 relatedReceiptExpenses && relatedReceiptExpenses.length > 0
                   ? relatedReceiptExpenses
                   : [expense];
-              const isSplitReceipt = receiptParts.length > 1;
+              const isSplitReceipt = !isIpsBill && receiptParts.length > 1;
               const displayedParts =
                 isSplitReceipt && receiptScope === 'whole' ? receiptParts : [expense];
               const receiptTotal = roundRsdAmount(
@@ -336,16 +338,18 @@ function ExpenseEditorForm({
                 0,
               );
               const merchantTitle = expense.receiptMerchant ?? expense.title;
-              const formattedDateTime = formatTaskDateTime(
-                expense.spentAt,
-                language,
-                {
-                  today: text.tasksDateToday,
-                  tomorrow: text.tasksDateTomorrow,
-                  yesterday: text.tasksDateYesterday,
-                },
-                { includeTime: true },
-              );
+              const formattedDateTime = isIpsBill
+                ? formatExpenseDateSection(expense.spentAt, language, dateLabels)
+                : formatTaskDateTime(
+                    expense.spentAt,
+                    language,
+                    {
+                      today: text.tasksDateToday,
+                      tomorrow: text.tasksDateTomorrow,
+                      yesterday: text.tasksDateYesterday,
+                    },
+                    { includeTime: true },
+                  );
 
               return (
                 <View
@@ -361,10 +365,10 @@ function ExpenseEditorForm({
                         tintColor={theme.primary}
                       />
                       <Text style={[styles.receiptTitlePillText, { color: theme.primary }]}>
-                        {text.expenseFullReceiptTitle}
+                        {isIpsBill ? text.expenseIpsBillTitle : text.expenseFullReceiptTitle}
                       </Text>
                     </View>
-                    {expense.receiptInvoiceNumber ? (
+                    {expense.receiptInvoiceNumber && !isIpsBill ? (
                       <Text style={[styles.receiptInvoiceMeta, { color: theme.textMuted }]}>
                         {expense.receiptInvoiceNumber}
                       </Text>
@@ -420,63 +424,67 @@ function ExpenseEditorForm({
                     </View>
                   ) : null}
 
-                  <View style={[styles.receiptDashedDivider, { borderColor: theme.borderStrong }]} />
+                  {totalLineCount > 0 ? (
+                    <>
+                      <View style={[styles.receiptDashedDivider, { borderColor: theme.borderStrong }]} />
 
-                  <View style={styles.receiptItemsStack}>
-                    {displayedParts.map((part, groupIndex) => {
-                      const partCategory = resolveCategory(
-                        part.categoryId,
-                        customCategories,
-                        language,
-                      );
-                      const items = part.receiptItems ?? [];
-                      return (
-                        <View key={part.id} style={styles.receiptGroupBlock}>
-                          {isSplitReceipt && receiptScope === 'whole' ? (
-                            <View style={styles.receiptGroupHeader}>
-                              <View style={styles.receiptGroupCategoryWrap}>
+                      <View style={styles.receiptItemsStack}>
+                        {displayedParts.map((part, groupIndex) => {
+                          const partCategory = resolveCategory(
+                            part.categoryId,
+                            customCategories,
+                            language,
+                          );
+                          const items = part.receiptItems ?? [];
+                          return (
+                            <View key={part.id} style={styles.receiptGroupBlock}>
+                              {isSplitReceipt && receiptScope === 'whole' ? (
+                                <View style={styles.receiptGroupHeader}>
+                                  <View style={styles.receiptGroupCategoryWrap}>
+                                    <View
+                                      style={[
+                                        styles.categoryDot,
+                                        { backgroundColor: partCategory.color },
+                                      ]}
+                                    />
+                                    <Text
+                                      style={[
+                                        styles.receiptGroupCategoryName,
+                                        { color: partCategory.color },
+                                      ]}>
+                                      {partCategory.name}
+                                    </Text>
+                                  </View>
+                                  <Text style={[styles.receiptGroupSubtotal, { color: theme.textSecondary }]}>
+                                    {formatRsd(part.amount, language)}
+                                  </Text>
+                                </View>
+                              ) : null}
+
+                              {items.map((item, itemIndex) => (
                                 <View
-                                  style={[
-                                    styles.categoryDot,
-                                    { backgroundColor: partCategory.color },
-                                  ]}
-                                />
-                                <Text
-                                  style={[
-                                    styles.receiptGroupCategoryName,
-                                    { color: partCategory.color },
-                                  ]}>
-                                  {partCategory.name}
-                                </Text>
-                              </View>
-                              <Text style={[styles.receiptGroupSubtotal, { color: theme.textSecondary }]}>
-                                {formatRsd(part.amount, language)}
-                              </Text>
+                                  key={`${groupIndex}-${itemIndex}-${item.name}`}
+                                  style={styles.receiptLineRow}>
+                                  <View style={styles.flex}>
+                                    <Text style={[styles.receiptLineName, { color: theme.text }]}>
+                                      {item.name}
+                                    </Text>
+                                    <Text style={[styles.receiptLineMeta, { color: theme.textSecondary }]}>
+                                      {formatQuantity(item.quantity, language)} ×{' '}
+                                      {formatRsd(item.unitPrice, language)}
+                                    </Text>
+                                  </View>
+                                  <Text style={[styles.receiptLineTotal, { color: theme.text }]}>
+                                    {formatRsd(item.totalPrice, language)}
+                                  </Text>
+                                </View>
+                              ))}
                             </View>
-                          ) : null}
-
-                          {items.map((item, itemIndex) => (
-                            <View
-                              key={`${groupIndex}-${itemIndex}-${item.name}`}
-                              style={styles.receiptLineRow}>
-                              <View style={styles.flex}>
-                                <Text style={[styles.receiptLineName, { color: theme.text }]}>
-                                  {item.name}
-                                </Text>
-                                <Text style={[styles.receiptLineMeta, { color: theme.textSecondary }]}>
-                                  {formatQuantity(item.quantity, language)} ×{' '}
-                                  {formatRsd(item.unitPrice, language)}
-                                </Text>
-                              </View>
-                              <Text style={[styles.receiptLineTotal, { color: theme.text }]}>
-                                {formatRsd(item.totalPrice, language)}
-                              </Text>
-                            </View>
-                          ))}
-                        </View>
-                      );
-                    })}
-                  </View>
+                          );
+                        })}
+                      </View>
+                    </>
+                  ) : null}
 
                   <View style={[styles.receiptDashedDivider, { borderColor: theme.borderStrong }]} />
 

@@ -5,11 +5,13 @@ import { test } from 'node:test';
 import {
   buildCategorizationIndex,
   categorizeFiscalReceipt,
+  categorizeIpsBill,
   categorizeManualExpense,
   EMPTY_CATEGORIZATION_INDEX,
   normalizeExpenseText,
   normalizeItemKey,
 } from '@/utils/expense-categorizer';
+import { parseNbsIpsQr } from '@/utils/ips-qr';
 import { BUILT_IN_CATEGORIES, type ParsedFiscalReceipt } from '@/utils/spending';
 
 const BUILT_IN_IDS = new Set<string>(BUILT_IN_CATEGORIES.map((category) => category.id));
@@ -221,4 +223,68 @@ test('ignores deleted custom categories in history and falls back to built-in ru
   const result = categorizeManualExpense('Benu apoteka', '', index);
   assert.equal(result.categoryId, 'health');
   assert.equal(result.source, 'rule');
+});
+
+test('categorizes Serbian IPS bills using rules, fallback by kind, and household history', () => {
+  const epsBill = parseNbsIpsQr(
+    'K:PR|V:01|C:1|R:840000000009773558|N:JP EPS BEOGRAD|I:RSD4520,50|SF:189|S:Utrosena elektricna energija|RO:97123456',
+  );
+  assert.equal(categorizeIpsBill(epsBill, EMPTY_CATEGORIZATION_INDEX).categoryId, 'bills');
+
+  const informatikaBill = parseNbsIpsQr(
+    'K:PR|V:01|C:1|R:840000000001234567|N:JKP INFORMATIKA NOVI SAD|I:RSD6800,00|SF:289|S:Objedinjena naplata',
+  );
+  assert.equal(
+    categorizeIpsBill(informatikaBill, EMPTY_CATEGORIZATION_INDEX).categoryId,
+    'bills',
+  );
+
+  const sbbBill = parseNbsIpsQr(
+    'K:PR|V:01|C:1|R:265110031000445566|N:SBB DOO BEOGRAD|I:RSD3899,00|SF:289|S:Internet i TV',
+  );
+  assert.equal(categorizeIpsBill(sbbBill, EMPTY_CATEGORIZATION_INDEX).categoryId, 'bills');
+
+  const yettelBill = parseNbsIpsQr(
+    'K:PR|V:01|C:1|R:170003001234567890|N:YETTEL DOO BEOGRAD|I:RSD2499,00|SF:289|S:Mobilni racun',
+  );
+  assert.equal(categorizeIpsBill(yettelBill, EMPTY_CATEGORIZATION_INDEX).categoryId, 'bills');
+
+  // Unknown payee on a printed K:PR bill defaults to bills.
+  const unknownPrBill = parseNbsIpsQr(
+    'K:PR|V:01|C:1|R:160000000011111111|N:NEPOZNATI DOBAVLJAC DOO|I:RSD1500,00|SF:289',
+  );
+  const prResult = categorizeIpsBill(unknownPrBill, EMPTY_CATEGORIZATION_INDEX);
+  assert.equal(prResult.categoryId, 'bills');
+  assert.equal(prResult.source, 'fallback');
+  assert.equal(prResult.hasAutoMatch, true);
+
+  // Unknown payee on a K:PT POS QR falls back to other without auto badge.
+  const unknownPtBill = parseNbsIpsQr(
+    'K:PT|V:01|C:1|R:160000000011111111|N:NEPOZNATA PRODAVNICA|I:RSD1500,00|SF:289',
+  );
+  const ptResult = categorizeIpsBill(unknownPtBill, EMPTY_CATEGORIZATION_INDEX);
+  assert.equal(ptResult.categoryId, 'other');
+  assert.equal(ptResult.source, 'fallback');
+  assert.equal(ptResult.hasAutoMatch, false);
+
+  // Household history (including custom categories) overrides built-in rules.
+  const validIds = new Set([...BUILT_IN_IDS, 'custom-utilities']);
+  const index = buildCategorizationIndex(
+    [
+      {
+        title: 'JKP INFORMATIKA NOVI SAD',
+        amount: 6800,
+        categoryId: 'custom-utilities',
+        spentAt: '2026-11-15T10:00:00.000Z',
+        receiptInvoiceNumber: 'IPS:2026-11:abcd1234ef567890',
+        receiptMerchant: 'JKP INFORMATIKA NOVI SAD',
+        receiptItems: null,
+      },
+    ],
+    validIds,
+  );
+  const historyResult = categorizeIpsBill(informatikaBill, index);
+  assert.equal(historyResult.categoryId, 'custom-utilities');
+  assert.equal(historyResult.source, 'history');
+  assert.equal(historyResult.hasAutoMatch, true);
 });

@@ -1,3 +1,7 @@
+import {
+  DateTimePicker,
+  type DateTimePickerChangeEvent,
+} from '@expo/ui/community/datetime-picker';
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import * as Haptics from 'expo-haptics';
 import { useSQLiteContext } from 'expo-sqlite';
@@ -5,6 +9,7 @@ import { SymbolView } from 'expo-symbols';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Linking,
   Modal,
   Platform,
@@ -14,6 +19,7 @@ import {
   Text,
   TextInput,
   View,
+  useColorScheme,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -27,9 +33,18 @@ import {
 } from '@/storage/database';
 import {
   categorizeFiscalReceipt,
+  categorizeIpsBill,
   EMPTY_CATEGORIZATION_INDEX,
   type CategorizationIndex,
 } from '@/utils/expense-categorizer';
+import {
+  buildIpsBillNotes,
+  buildIpsBillReference,
+  IpsQrError,
+  isNbsIpsQrPayload,
+  parseNbsIpsQr,
+  type ParsedIpsBill,
+} from '@/utils/ips-qr';
 import {
   CUSTOM_CATEGORY_COLORS,
   FiscalReceiptError,
@@ -37,6 +52,8 @@ import {
   formatQuantity,
   formatRsd,
   getAllCategories,
+  getMonthKey,
+  parseAmountInput,
   resolveCategory,
   roundRsdAmount,
   type ParsedFiscalReceipt,
@@ -98,6 +115,7 @@ function ReceiptScannerContent({
 }: Omit<ReceiptScannerModalProps, 'visible'>) {
   const db = useSQLiteContext();
   const theme = useTheme();
+  const colorScheme = useColorScheme();
   const { language, text } = useAppPreferences();
   const [permission, requestPermission] = useCameraPermissions();
 
@@ -106,6 +124,14 @@ function ReceiptScannerContent({
   const [scanError, setScanError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<ParsedFiscalReceipt | null>(null);
   const [isDuplicateInvoice, setIsDuplicateInvoice] = useState(false);
+
+  const [ipsBill, setIpsBill] = useState<ParsedIpsBill | null>(null);
+  const [ipsAmountText, setIpsAmountText] = useState('');
+  const [ipsSpentAt, setIpsSpentAt] = useState(() => new Date().toISOString());
+  const [ipsNotes, setIpsNotes] = useState('');
+  const [ipsValidationError, setIpsValidationError] = useState<string | null>(null);
+  const [showIpsDatePicker, setShowIpsDatePicker] = useState(false);
+  const [duplicateIpsBillKey, setDuplicateIpsBillKey] = useState<string | null>(null);
 
   const [mode, setMode] = useState<ImportMode>('single');
   const [expenseTitle, setExpenseTitle] = useState('');
@@ -143,6 +169,39 @@ function ReceiptScannerContent({
     };
   }, [db, receipt]);
 
+  const currentIpsBillKey = useMemo(() => {
+    if (!ipsBill) {
+      return null;
+    }
+    const effectiveAmount = parseAmountInput(ipsAmountText) ?? ipsBill.amount;
+    if (effectiveAmount === null || effectiveAmount <= 0) {
+      return null;
+    }
+    return buildIpsBillReference(ipsBill, getMonthKey(ipsSpentAt), effectiveAmount);
+  }, [ipsAmountText, ipsBill, ipsSpentAt]);
+
+  const isDuplicateIpsBill =
+    Boolean(currentIpsBillKey) && duplicateIpsBillKey === currentIpsBillKey;
+
+  useEffect(() => {
+    if (!currentIpsBillKey) {
+      return;
+    }
+
+    let active = true;
+    hasExpenseWithInvoiceNumber(db, currentIpsBillKey)
+      .then((exists) => {
+        if (active) {
+          setDuplicateIpsBillKey(exists ? currentIpsBillKey : null);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [currentIpsBillKey, db]);
+
   const mapReceiptError = (error: unknown): string => {
     if (error instanceof FiscalReceiptError) {
       switch (error.code) {
@@ -159,12 +218,69 @@ function ReceiptScannerContent({
     return text.receiptNetworkError;
   };
 
+  const mapIpsQrError = (error: unknown): string => {
+    if (error instanceof IpsQrError) {
+      switch (error.code) {
+        case 'UNSUPPORTED_KIND':
+          return text.ipsUnsupportedKindError;
+        case 'UNSUPPORTED_CURRENCY':
+          return text.ipsUnsupportedCurrencyError;
+        case 'NOT_IPS_QR':
+          return text.receiptInvalidQrError;
+        case 'INVALID_FORMAT':
+          return text.ipsInvalidQrError;
+      }
+    }
+    return text.ipsInvalidQrError;
+  };
+
   const handleBarcodeScanned = async (result: BarcodeScanningResult) => {
-    if (scanGuardRef.current || isFetching || receipt) {
+    if (scanGuardRef.current || isFetching || receipt || ipsBill) {
       return;
     }
     scanGuardRef.current = true;
     setScanError(null);
+
+    if (isNbsIpsQrPayload(result.data)) {
+      try {
+        const parsedBill = parseNbsIpsQr(result.data);
+        const categorized = categorizeIpsBill(
+          parsedBill,
+          categorizationIndex ?? EMPTY_CATEGORIZATION_INDEX,
+        );
+        if (Platform.OS !== 'web') {
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        }
+        setIpsBill(parsedBill);
+        setExpenseTitle(parsedBill.payeeName);
+        setIpsAmountText(
+          parsedBill.amount !== null
+            ? Number.isInteger(parsedBill.amount)
+              ? String(parsedBill.amount)
+              : parsedBill.amount.toFixed(2)
+            : '',
+        );
+        setIpsSpentAt(new Date().toISOString());
+        setIpsNotes(
+          buildIpsBillNotes(parsedBill, {
+            reference: text.ipsReferenceLabel,
+            account: text.ipsAccountLabel,
+          }),
+        );
+        setSingleCategoryId(categorized.categoryId);
+        setIsAutoSingleCategory(categorized.hasAutoMatch);
+        setIpsValidationError(null);
+        setShowIpsDatePicker(false);
+        setMode('single');
+      } catch (error) {
+        if (Platform.OS !== 'web') {
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+        }
+        setScanError(mapIpsQrError(error));
+      }
+      return;
+    }
+
     setIsFetching(true);
 
     try {
@@ -198,6 +314,12 @@ function ReceiptScannerContent({
     setScanError(null);
     setReceipt(null);
     setIsDuplicateInvoice(false);
+    setIpsBill(null);
+    setIpsAmountText('');
+    setIpsNotes('');
+    setIpsValidationError(null);
+    setShowIpsDatePicker(false);
+    setDuplicateIpsBillKey(null);
     setAutoDetectedCategoriesCount(0);
     setIsAutoSingleCategory(false);
   };
@@ -250,7 +372,7 @@ function ReceiptScannerContent({
     setIsCreatingCategory(true);
     try {
       const created = await onCreateCategory({ name: trimmed, color: newCategoryColor });
-      if (mode === 'single') {
+      if (mode === 'single' || Boolean(ipsBill)) {
         setSingleCategoryId(created.id);
         setIsAutoSingleCategory(false);
       }
@@ -300,12 +422,71 @@ function ReceiptScannerContent({
     await onImportSplit(splitInputs);
   };
 
+  const applyIpsToday = () => {
+    const now = new Date();
+    setIpsSpentAt(new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0, 0).toISOString());
+  };
+
+  const applyIpsYesterday = () => {
+    const now = new Date();
+    setIpsSpentAt(
+      new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 12, 0, 0, 0).toISOString(),
+    );
+  };
+
+  const handleIpsDateChange = (_event: DateTimePickerChangeEvent, selectedDate: Date) => {
+    if (Platform.OS === 'android') {
+      setShowIpsDatePicker(false);
+    }
+    const existing = new Date(Date.parse(ipsSpentAt));
+    const hours = Number.isFinite(existing.getTime()) ? existing.getHours() : 12;
+    const minutes = Number.isFinite(existing.getTime()) ? existing.getMinutes() : 0;
+    setIpsSpentAt(
+      new Date(
+        selectedDate.getFullYear(),
+        selectedDate.getMonth(),
+        selectedDate.getDate(),
+        hours,
+        minutes,
+        0,
+        0,
+      ).toISOString(),
+    );
+  };
+
+  const handleSaveIpsBill = async () => {
+    if (!ipsBill || isSaving) {
+      return;
+    }
+
+    const parsedAmount = parseAmountInput(ipsAmountText);
+    if (parsedAmount === null) {
+      setIpsValidationError(text.expenseAmountRequiredError);
+      return;
+    }
+
+    setIpsValidationError(null);
+    const title = expenseTitle.trim() || ipsBill.payeeName;
+    const ipsBillKey = buildIpsBillReference(ipsBill, getMonthKey(ipsSpentAt), parsedAmount);
+
+    await onImportSingle({
+      title,
+      amount: parsedAmount,
+      categoryId: singleCategoryId,
+      spentAt: ipsSpentAt,
+      notes: ipsNotes.trim() || null,
+      receiptInvoiceNumber: ipsBillKey,
+      receiptMerchant: ipsBill.payeeName,
+      receiptItems: null,
+    });
+  };
+
   const dateLabels = {
     today: text.tasksDateToday,
     yesterday: text.tasksDateYesterday,
   };
 
-  if (!receipt) {
+  if (!receipt && !ipsBill) {
     return (
       <SafeAreaView style={[styles.safeArea, { backgroundColor: theme.background }]}>
         <View style={[styles.header, { borderBottomColor: theme.border }]}>
@@ -456,6 +637,422 @@ function ReceiptScannerContent({
         )}
       </SafeAreaView>
     );
+  }
+
+  if (ipsBill) {
+    const ipsPickerValue = (() => {
+      const parsed = Date.parse(ipsSpentAt);
+      return Number.isFinite(parsed) ? new Date(parsed) : new Date();
+    })();
+
+    return (
+      <SafeAreaView style={[styles.safeArea, { backgroundColor: theme.background }]}>
+        <View style={[styles.header, { borderBottomColor: theme.border }]}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={resetScanner}
+            style={({ pressed }) => [styles.headerAction, pressed && styles.pressed]}>
+            <Text style={[styles.headerCancelText, { color: theme.textSecondary }]}>
+              {text.receiptScanAgainButton}
+            </Text>
+          </Pressable>
+          <Text style={[styles.headerTitle, { color: theme.text }]}>{text.ipsReviewTitle}</Text>
+          <Pressable
+            accessibilityRole="button"
+            disabled={isSaving}
+            onPress={() => void handleSaveIpsBill()}
+            style={({ pressed }) => [
+              styles.headerSaveButton,
+              { backgroundColor: theme.primary },
+              isSaving && styles.disabled,
+              pressed && styles.pressed,
+            ]}>
+            {isSaving ? (
+              <ActivityIndicator color={theme.onPrimary} size="small" />
+            ) : (
+              <Text style={[styles.headerSaveText, { color: theme.onPrimary }]}>
+                {text.taskSaveButton}
+              </Text>
+            )}
+          </Pressable>
+        </View>
+
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.flex}>
+          <ScrollView contentContainerStyle={styles.reviewContent} keyboardShouldPersistTaps="handled">
+            {isDuplicateIpsBill ? (
+              <View style={[styles.warningBanner, { backgroundColor: theme.errorSurface }]}>
+                <SymbolView
+                  name={{ ios: 'exclamationmark.triangle', android: 'warning', web: 'warning' }}
+                  size={18}
+                  tintColor={theme.error}
+                />
+                <Text style={[styles.warningText, { color: theme.error }]}>
+                  {text.ipsDuplicateWarning}
+                </Text>
+              </View>
+            ) : null}
+
+            {ipsBill.amount === null && !ipsAmountText.trim() ? (
+              <View
+                style={[
+                  styles.mixedBanner,
+                  {
+                    backgroundColor: theme.backgroundSelected,
+                    borderColor: theme.borderStrong,
+                  },
+                ]}>
+                <Text style={[styles.mixedBannerText, { color: theme.text }]}>
+                  {text.ipsMissingAmountHint}
+                </Text>
+              </View>
+            ) : null}
+
+            {ipsValidationError || scanError ? (
+              <View style={[styles.warningBanner, { backgroundColor: theme.errorSurface }]}>
+                <Text style={[styles.warningText, { color: theme.error }]}>
+                  {ipsValidationError ?? scanError}
+                </Text>
+              </View>
+            ) : null}
+
+            <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+              <View style={styles.ipsSummaryHeader}>
+                <Text style={[styles.merchantTitle, styles.flex, { color: theme.text }]}>
+                  {ipsBill.payeeName}
+                </Text>
+                <View
+                  style={[
+                    styles.autoBadge,
+                    {
+                      backgroundColor: theme.backgroundSelected,
+                      borderColor: theme.borderStrong,
+                    },
+                  ]}>
+                  <Text style={[styles.autoBadgeText, { color: theme.primary }]}>
+                    {text.ipsBadgeLabel}
+                  </Text>
+                </View>
+              </View>
+              {ipsBill.payeeAddress ? (
+                <Text style={[styles.merchantMeta, { color: theme.textSecondary }]}>
+                  {ipsBill.payeeAddress}
+                </Text>
+              ) : null}
+              <Text style={[styles.invoiceMeta, { color: theme.textMuted }]}>
+                {text.ipsAccountLabel}: {ipsBill.payeeAccountFormatted}
+              </Text>
+              {ipsBill.purpose ? (
+                <Text style={[styles.merchantMeta, { color: theme.textSecondary }]}>
+                  {text.ipsPurposeLabel}: {ipsBill.purpose}
+                </Text>
+              ) : null}
+              {ipsBill.referenceNumber ? (
+                <Text style={[styles.invoiceMeta, { color: theme.textMuted }]}>
+                  {text.ipsReferenceLabel}: {ipsBill.referenceNumber}
+                </Text>
+              ) : null}
+            </View>
+
+            <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+              <Text style={[styles.sectionTitle, { color: theme.text }]}>
+                {text.expenseAmountLabel}
+              </Text>
+              <TextInput
+                accessibilityLabel={text.expenseAmountLabel}
+                autoFocus={ipsBill.amount === null}
+                keyboardType="decimal-pad"
+                onChangeText={(value) => {
+                  setIpsAmountText(value);
+                  if (ipsValidationError) {
+                    setIpsValidationError(null);
+                  }
+                }}
+                placeholder={text.expenseAmountPlaceholder}
+                placeholderTextColor={theme.textMuted}
+                style={[
+                  styles.amountInput,
+                  {
+                    backgroundColor: theme.background,
+                    borderColor: theme.border,
+                    color: theme.text,
+                  },
+                ]}
+                value={ipsAmountText}
+              />
+
+              <Text style={[styles.sectionTitle, styles.fieldSpacing, { color: theme.text }]}>
+                {text.expenseTitleLabel}
+              </Text>
+              <TextInput
+                accessibilityLabel={text.expenseTitleLabel}
+                maxLength={140}
+                onChangeText={setExpenseTitle}
+                placeholder={ipsBill.payeeName}
+                placeholderTextColor={theme.textMuted}
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: theme.background,
+                    borderColor: theme.border,
+                    color: theme.text,
+                  },
+                ]}
+                value={expenseTitle}
+              />
+
+              <Text style={[styles.sectionTitle, styles.fieldSpacing, { color: theme.text }]}>
+                {text.expenseNotesLabel}
+              </Text>
+              <TextInput
+                accessibilityLabel={text.expenseNotesLabel}
+                maxLength={400}
+                multiline
+                numberOfLines={3}
+                onChangeText={setIpsNotes}
+                placeholder={text.expenseNotesPlaceholder}
+                placeholderTextColor={theme.textMuted}
+                style={[
+                  styles.notesInput,
+                  {
+                    backgroundColor: theme.background,
+                    borderColor: theme.border,
+                    color: theme.text,
+                  },
+                ]}
+                textAlignVertical="top"
+                value={ipsNotes}
+              />
+            </View>
+
+            <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+              <Text style={[styles.sectionTitle, { color: theme.text }]}>
+                {text.expenseDateLabel}
+              </Text>
+              <Text style={[styles.selectedDateText, { color: theme.primary }]}>
+                {formatExpenseDateSection(ipsSpentAt, language, dateLabels)}
+              </Text>
+              <View style={styles.chipRow}>
+                <Pressable
+                  onPress={applyIpsToday}
+                  style={({ pressed }) => [
+                    styles.presetChip,
+                    { backgroundColor: theme.background, borderColor: theme.border },
+                    pressed && styles.pressed,
+                  ]}>
+                  <Text style={[styles.presetChipText, { color: theme.text }]}>
+                    {text.expenseTodayPreset}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={applyIpsYesterday}
+                  style={({ pressed }) => [
+                    styles.presetChip,
+                    { backgroundColor: theme.background, borderColor: theme.border },
+                    pressed && styles.pressed,
+                  ]}>
+                  <Text style={[styles.presetChipText, { color: theme.text }]}>
+                    {text.expenseYesterdayPreset}
+                  </Text>
+                </Pressable>
+                {Platform.OS !== 'web' ? (
+                  <Pressable
+                    onPress={() => setShowIpsDatePicker(true)}
+                    style={({ pressed }) => [
+                      styles.presetChip,
+                      {
+                        backgroundColor: showIpsDatePicker ? theme.primary : theme.background,
+                        borderColor: showIpsDatePicker ? theme.primary : theme.border,
+                      },
+                      pressed && styles.pressed,
+                    ]}>
+                    <Text
+                      style={[
+                        styles.presetChipText,
+                        { color: showIpsDatePicker ? theme.onPrimary : theme.text },
+                      ]}>
+                      {text.expensePickDateButton}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            </View>
+
+            {Platform.OS === 'ios' && showIpsDatePicker ? (
+              <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+                <View style={styles.sectionHeaderRow}>
+                  <Text style={[styles.sectionTitle, { color: theme.text }]}>
+                    {text.expenseDateLabel}
+                  </Text>
+                  <Pressable onPress={() => setShowIpsDatePicker(false)}>
+                    <Text style={[styles.linkText, { color: theme.primary }]}>
+                      {text.taskDoneButton}
+                    </Text>
+                  </Pressable>
+                </View>
+                <DateTimePicker
+                  accentColor={theme.primary}
+                  display="inline"
+                  locale={language === 'sr' ? 'sr-Latn-RS' : 'en-US'}
+                  mode="date"
+                  onValueChange={handleIpsDateChange}
+                  themeVariant={colorScheme === 'dark' ? 'dark' : 'light'}
+                  value={ipsPickerValue}
+                />
+              </View>
+            ) : null}
+
+            <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+              <View style={styles.sectionHeaderRow}>
+                <View style={styles.sectionTitleLeft}>
+                  <Text style={[styles.sectionTitle, { color: theme.text }]}>
+                    {text.expenseCategoryLabel}
+                  </Text>
+                  {isAutoSingleCategory ? (
+                    <View
+                      style={[
+                        styles.autoBadge,
+                        {
+                          backgroundColor: theme.backgroundSelected,
+                          borderColor: theme.borderStrong,
+                        },
+                      ]}>
+                      <Text style={[styles.autoBadgeText, { color: theme.primary }]}>
+                        {text.expenseCategoryAutoBadge}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+                <Pressable onPress={() => setShowNewCategory((prev) => !prev)}>
+                  <Text style={[styles.linkText, { color: theme.primary }]}>
+                    + {text.expenseNewCategoryButton}
+                  </Text>
+                </Pressable>
+              </View>
+
+              <View style={styles.chipRow}>
+                {allCategories.map((category) => {
+                  const selected = singleCategoryId === category.id;
+                  return (
+                    <Pressable
+                      key={category.id}
+                      onPress={() => {
+                        setSingleCategoryId(category.id);
+                        setIsAutoSingleCategory(false);
+                      }}
+                      style={[
+                        styles.categoryChip,
+                        {
+                          backgroundColor: selected ? category.color : theme.background,
+                          borderColor: selected ? category.color : theme.border,
+                        },
+                      ]}>
+                      <View
+                        style={[
+                          styles.categoryDot,
+                          { backgroundColor: selected ? '#FFFFFF' : category.color },
+                        ]}
+                      />
+                      <Text
+                        style={[
+                          styles.categoryChipText,
+                          { color: selected ? '#FFFFFF' : theme.text },
+                        ]}>
+                        {category.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              {showNewCategory ? (
+                <View style={[styles.newCategoryBox, { borderTopColor: theme.border }]}>
+                  <TextInput
+                    accessibilityLabel={text.expenseNewCategoryPlaceholder}
+                    maxLength={40}
+                    onChangeText={setNewCategoryName}
+                    placeholder={text.expenseNewCategoryPlaceholder}
+                    placeholderTextColor={theme.textMuted}
+                    style={[
+                      styles.input,
+                      {
+                        backgroundColor: theme.background,
+                        borderColor: theme.border,
+                        color: theme.text,
+                      },
+                    ]}
+                    value={newCategoryName}
+                  />
+                  <View style={styles.colorRow}>
+                    {CUSTOM_CATEGORY_COLORS.map((swatch) => (
+                      <Pressable
+                        key={swatch}
+                        onPress={() => setNewCategoryColor(swatch)}
+                        style={[
+                          styles.colorSwatch,
+                          { backgroundColor: swatch },
+                          newCategoryColor === swatch && { borderWidth: 3, borderColor: theme.text },
+                        ]}
+                      />
+                    ))}
+                  </View>
+                  <Pressable
+                    disabled={!newCategoryName.trim() || isCreatingCategory}
+                    onPress={() => void handleCreateCategory()}
+                    style={[
+                      styles.createCategoryButton,
+                      { backgroundColor: theme.primary },
+                      (!newCategoryName.trim() || isCreatingCategory) && styles.disabled,
+                    ]}>
+                    <Text style={[styles.createCategoryButtonText, { color: theme.onPrimary }]}>
+                      {text.expenseCreateCategoryButton}
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : null}
+            </View>
+
+            <Pressable
+              accessibilityRole="button"
+              disabled={isSaving}
+              onPress={() => void handleSaveIpsBill()}
+              style={({ pressed }) => [
+                styles.importButton,
+                { backgroundColor: theme.primary },
+                isSaving && styles.disabled,
+                pressed && styles.pressed,
+              ]}>
+              {isSaving ? (
+                <ActivityIndicator color={theme.onPrimary} size="small" />
+              ) : (
+                <Text style={[styles.importButtonText, { color: theme.onPrimary }]}>
+                  {text.ipsImportButton}
+                </Text>
+              )}
+            </Pressable>
+          </ScrollView>
+        </KeyboardAvoidingView>
+
+        {Platform.OS === 'android' && showIpsDatePicker ? (
+          <DateTimePicker
+            accentColor={theme.primary}
+            mode="date"
+            negativeButton={{ label: text.taskCancelButton }}
+            onDismiss={() => setShowIpsDatePicker(false)}
+            onValueChange={handleIpsDateChange}
+            positiveButton={{ label: text.taskDoneButton }}
+            presentation="dialog"
+            themeVariant={colorScheme === 'dark' ? 'dark' : 'light'}
+            value={ipsPickerValue}
+          />
+        ) : null}
+      </SafeAreaView>
+    );
+  }
+
+  if (!receipt) {
+    return null;
   }
 
   return (
@@ -839,6 +1436,7 @@ function ReceiptScannerContent({
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1 },
+  flex: { flex: 1 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -934,6 +1532,12 @@ const styles = StyleSheet.create({
   warningText: { flex: 1, fontSize: 13, fontWeight: '700', lineHeight: 18 },
   card: { borderRadius: 18, borderWidth: 1, padding: 16, gap: 10 },
   merchantTitle: { fontSize: 18, fontWeight: '800' },
+  ipsSummaryHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
   merchantMeta: { fontSize: 13, lineHeight: 18 },
   summaryRow: {
     flexDirection: 'row',
@@ -1001,6 +1605,31 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     fontSize: 15,
   },
+  amountInput: {
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 22,
+    fontWeight: '700',
+  },
+  notesInput: {
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    fontSize: 14,
+    minHeight: 74,
+  },
+  fieldSpacing: { marginTop: 4 },
+  selectedDateText: { fontSize: 15, fontWeight: '700' },
+  presetChip: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  presetChipText: { fontSize: 13, fontWeight: '600' },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   categoryChip: {
     flexDirection: 'row',
