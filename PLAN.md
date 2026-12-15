@@ -21,6 +21,7 @@
 - [x] Implement Drive sync, including conflict-aware merging and visible sync/error status.
 - [x] Verify that changes sync between both phones after the shared Drive setup is configured.
 - [x] Sort bought items newest-first, group them into localized date sections, and hide items bought more than 7 days ago in the UI (keeping records safely in SQLite and Drive).
+- [x] Support multiple shared shopping lists (create, switch, rename/recolor, delete custom lists, and move items between lists), persisted in SQLite (`shopping_lists` + `shopping_items.list_id`, `user_version = 5`) and synced backward-compatibly through Google Drive (`schemaVersion: 1`) with list context in partner notifications.
 - [ ] Notify the partner's phone via Expo Push + FCM (free, no custom server) when an item is added or marked as bought: configure Firebase Cloud Messaging (`google-services.json` + EAS FCM credentials), store each device's `ExponentPushToken` in the shared Drive JSON file, send push notifications after syncing changes, and handle notification permissions cleanly. (Implemented in code; pending EAS Android build and two-phone verification.)
 
 ### Native build preparation (Phase 1 & 2)

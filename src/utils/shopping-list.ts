@@ -1,5 +1,90 @@
 import type { Language } from '@/constants/translations';
-import type { ShoppingItem } from '@/storage/database';
+import type { ShoppingItem, ShoppingList } from '@/storage/database';
+
+export const DEFAULT_SHOPPING_LIST_ID = 'default';
+export const MAX_SHOPPING_LIST_NAME_LENGTH = 40;
+export const SHOPPING_LIST_COLORS: readonly string[] = [
+  '#42674F',
+  '#B86E52',
+  '#4D738A',
+  '#C28A48',
+  '#7E6586',
+  '#9F443D',
+  '#5A7D7C',
+  '#6A7F5E',
+];
+
+export interface ResolvedShoppingList {
+  id: string;
+  name: string;
+  color: string;
+  isDefault: boolean;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export function toStorageListId(listId: string | null | undefined): string | null {
+  if (typeof listId !== 'string') {
+    return null;
+  }
+  const trimmed = listId.trim();
+  if (!trimmed || trimmed === DEFAULT_SHOPPING_LIST_ID) {
+    return null;
+  }
+  return trimmed;
+}
+
+export function normalizeShoppingListColor(color: string | null | undefined): string {
+  if (typeof color === 'string' && SHOPPING_LIST_COLORS.includes(color)) {
+    return color;
+  }
+  return SHOPPING_LIST_COLORS[0];
+}
+
+export function resolveShoppingLists(
+  storedLists: ShoppingList[],
+  defaultName: string,
+): ResolvedShoppingList[] {
+  const defaultRow = storedLists.find((list) => list.id === DEFAULT_SHOPPING_LIST_ID);
+  const defaultEntry: ResolvedShoppingList = {
+    id: DEFAULT_SHOPPING_LIST_ID,
+    name: defaultRow?.name.trim() || defaultName,
+    color: normalizeShoppingListColor(defaultRow?.color),
+    isDefault: true,
+    createdAt: defaultRow?.createdAt ?? null,
+    updatedAt: defaultRow?.updatedAt ?? null,
+  };
+
+  const customEntries: ResolvedShoppingList[] = storedLists
+    .filter((list) => list.id !== DEFAULT_SHOPPING_LIST_ID)
+    .sort((first, second) => {
+      if (first.createdAt !== second.createdAt) {
+        return first.createdAt < second.createdAt ? -1 : 1;
+      }
+      return first.id < second.id ? -1 : first.id > second.id ? 1 : 0;
+    })
+    .map((list) => ({
+      id: list.id,
+      name: list.name,
+      color: normalizeShoppingListColor(list.color),
+      isDefault: false,
+      createdAt: list.createdAt,
+      updatedAt: list.updatedAt,
+    }));
+
+  return [defaultEntry, ...customEntries];
+}
+
+export function resolveItemListId(
+  itemListId: string | null | undefined,
+  activeListIds: ReadonlySet<string>,
+): string {
+  const normalized = toStorageListId(itemListId);
+  if (normalized && activeListIds.has(normalized)) {
+    return normalized;
+  }
+  return DEFAULT_SHOPPING_LIST_ID;
+}
 
 export const BOUGHT_VISIBLE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 

@@ -41,6 +41,8 @@ export type PartnerActivityEvent =
   | {
       type: 'added' | 'bought';
       itemName: string;
+      listId?: string | null;
+      listName?: string | null;
     }
   | {
       type: 'task_added' | 'task_completed';
@@ -493,7 +495,13 @@ export async function notifyPartnerDevices(
     return;
   }
 
-  const groupedNames: Record<PartnerActivityEvent['type'], string[]> = {
+  interface GroupedEventEntry {
+    label: string;
+    listId: string | null;
+    listName: string | null;
+  }
+
+  const groupedEntries: Record<PartnerActivityEvent['type'], GroupedEventEntry[]> = {
     added: [],
     bought: [],
     task_added: [],
@@ -502,12 +510,23 @@ export async function notifyPartnerDevices(
   for (const event of events) {
     switch (event.type) {
       case 'added':
-      case 'bought':
-        groupedNames[event.type].push(event.itemName);
+      case 'bought': {
+        const trimmedListName = event.listName?.trim() || null;
+        const trimmedListId = event.listId?.trim() || null;
+        groupedEntries[event.type].push({
+          label: event.itemName,
+          listId: trimmedListId,
+          listName: trimmedListName,
+        });
         break;
+      }
       case 'task_added':
       case 'task_completed':
-        groupedNames[event.type].push(event.taskTitle);
+        groupedEntries[event.type].push({
+          label: event.taskTitle,
+          listId: null,
+          listName: null,
+        });
         break;
     }
   }
@@ -522,25 +541,53 @@ export async function notifyPartnerDevices(
     data: {
       type: 'shopping_update' | 'task_update';
       action: PartnerActivityEvent['type'];
+      listId?: string;
     };
   }[] = [];
 
   for (const action of ['added', 'bought', 'task_added', 'task_completed'] as const) {
-    const body = formatActivityBody(groupedNames[action]);
+    const entries = groupedEntries[action];
+    if (!entries.length) {
+      continue;
+    }
+
+    const listNames = new Set(entries.map((entry) => entry.listName).filter(Boolean));
+    const hasUniformListName =
+      listNames.size === 1 && entries.every((entry) => entry.listName !== null);
+    const uniformListName = hasUniformListName ? [...listNames][0]! : null;
+
+    const listIds = new Set(entries.map((entry) => entry.listId).filter(Boolean));
+    const uniformListId = listIds.size === 1 ? [...listIds][0]! : undefined;
+
+    const formattedLabels = entries.map((entry) => {
+      if (uniformListName || !entry.listName) {
+        return entry.label;
+      }
+      const trimmed = entry.label.trim();
+      return trimmed ? `${trimmed} (${entry.listName})` : entry.label;
+    });
+
+    const body = formatActivityBody(formattedLabels);
     if (!body) {
       continue;
     }
 
     const categoryType = getPushCategoryType(action);
     for (const device of partnerDevices) {
+      const baseTitle = getNotificationTitle(action, device.language);
+      const title = uniformListName ? `${baseTitle} · ${uniformListName}` : baseTitle;
       messages.push({
         to: device.pushToken,
         sound: 'default',
         priority: 'high',
         channelId: DEFAULT_CHANNEL_ID,
-        title: getNotificationTitle(action, device.language),
+        title,
         body,
-        data: { type: categoryType, action },
+        data: {
+          type: categoryType,
+          action,
+          ...(uniformListId ? { listId: uniformListId } : {}),
+        },
       });
     }
   }

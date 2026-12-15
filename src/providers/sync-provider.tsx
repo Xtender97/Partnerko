@@ -31,6 +31,7 @@ import {
   getDriveConnection,
   getOrCreateDeviceId,
   hasPendingLocalChanges,
+  saveSelectedShoppingListId,
 } from '@/storage/database';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
@@ -119,12 +120,15 @@ export function SyncProvider({ children }: PropsWithChildren) {
     const handleNotificationResponse = (response: Notifications.NotificationResponse) => {
       triggerSyncOnPush();
       const data = response.notification.request.content.data;
-      if (
-        typeof data === 'object' &&
-        data !== null &&
-        (data.type === 'task_reminder' || data.type === 'task_update')
-      ) {
-        router.push('/tasks');
+      if (typeof data === 'object' && data !== null) {
+        if (data.type === 'task_reminder' || data.type === 'task_update') {
+          router.push('/tasks');
+        } else if (data.type === 'shopping_update') {
+          if (typeof data.listId === 'string' && data.listId.trim()) {
+            void saveSelectedShoppingListId(db, data.listId).catch(() => {});
+          }
+          router.push('/');
+        }
       }
     };
 

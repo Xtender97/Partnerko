@@ -1,10 +1,13 @@
 import * as Haptics from 'expo-haptics';
+import { router, useFocusEffect } from 'expo-router';
+import { useSQLiteContext } from 'expo-sqlite';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Keyboard,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -14,22 +17,35 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router, useFocusEffect } from 'expo-router';
-import { useSQLiteContext } from 'expo-sqlite';
 
+import { ShoppingListEditorModal } from '@/components/shopping-list-editor-modal';
+import type { Language, Translation } from '@/constants/translations';
 import { useTheme } from '@/hooks/use-theme';
 import { useAppPreferences } from '@/providers/app-preferences-provider';
 import { useSync } from '@/providers/sync-provider';
-import type { Language, Translation } from '@/constants/translations';
-import { formatCreatedMeta } from '@/utils/author';
 import {
   addShoppingItem,
+  createShoppingList,
+  getSelectedShoppingListId,
   getShoppingItems,
+  getShoppingLists,
+  moveShoppingItemToList,
   removeShoppingItem,
+  removeShoppingList,
+  saveSelectedShoppingListId,
   setShoppingItemBought,
+  updateShoppingList,
   type ShoppingItem,
+  type ShoppingList,
 } from '@/storage/database';
-import { getVisibleBoughtSections } from '@/utils/shopping-list';
+import { formatCreatedMeta } from '@/utils/author';
+import {
+  DEFAULT_SHOPPING_LIST_ID,
+  getVisibleBoughtSections,
+  resolveItemListId,
+  resolveShoppingLists,
+  type ResolvedShoppingList,
+} from '@/utils/shopping-list';
 
 export default function ShoppingListScreen() {
   const db = useSQLiteContext();
@@ -44,15 +60,34 @@ export default function ShoppingListScreen() {
     triggerManualSync,
     enqueueNotifyEvents,
   } = useSync();
+
+  const [shoppingLists, setShoppingLists] = useState<ShoppingList[]>([]);
   const [items, setItems] = useState<ShoppingItem[]>([]);
+  const [selectedListId, setSelectedListId] = useState<string>(DEFAULT_SHOPPING_LIST_ID);
   const [itemName, setItemName] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const [isSavingList, setIsSavingList] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const refreshItems = useCallback(async () => {
+  const [listModalVisible, setListModalVisible] = useState(false);
+  const [editingList, setEditingList] = useState<ResolvedShoppingList | null>(null);
+  const [movingItem, setMovingItem] = useState<ShoppingItem | null>(null);
+
+  const loadLocalShoppingData = useCallback(async () => {
+    const [loadedLists, loadedItems, savedSelectedId] = await Promise.all([
+      getShoppingLists(db),
+      getShoppingItems(db),
+      getSelectedShoppingListId(db),
+    ]);
+    return { loadedLists, loadedItems, savedSelectedId };
+  }, [db]);
+
+  const refreshData = useCallback(async () => {
     try {
-      setItems(await getShoppingItems(db));
+      const { loadedLists, loadedItems } = await loadLocalShoppingData();
+      setShoppingLists(loadedLists);
+      setItems(loadedItems);
       setErrorMessage(null);
     } catch (error) {
       console.error('Failed to load shopping items.', error);
@@ -60,15 +95,17 @@ export default function ShoppingListScreen() {
     } finally {
       setIsLoading(false);
     }
-  }, [db, text.loadError]);
+  }, [loadLocalShoppingData, text.loadError]);
 
   useEffect(() => {
     let active = true;
 
-    getShoppingItems(db)
-      .then((loadedItems) => {
+    loadLocalShoppingData()
+      .then(({ loadedLists, loadedItems, savedSelectedId }) => {
         if (active) {
+          setShoppingLists(loadedLists);
           setItems(loadedItems);
+          setSelectedListId(savedSelectedId);
           setErrorMessage(null);
         }
       })
@@ -87,7 +124,7 @@ export default function ShoppingListScreen() {
     return () => {
       active = false;
     };
-  }, [db, text.loadError]);
+  }, [loadLocalShoppingData, text.loadError]);
 
   useEffect(() => {
     if (syncVersion === 0) {
@@ -95,9 +132,10 @@ export default function ShoppingListScreen() {
     }
 
     let active = true;
-    getShoppingItems(db)
-      .then((loadedItems) => {
+    loadLocalShoppingData()
+      .then(({ loadedLists, loadedItems }) => {
         if (active) {
+          setShoppingLists(loadedLists);
           setItems(loadedItems);
           setErrorMessage(null);
         }
@@ -112,28 +150,82 @@ export default function ShoppingListScreen() {
     return () => {
       active = false;
     };
-  }, [db, syncVersion, text.loadError]);
+  }, [loadLocalShoppingData, syncVersion, text.loadError]);
 
   useFocusEffect(
     useCallback(() => {
+      let active = true;
+      void getSelectedShoppingListId(db)
+        .then((savedId) => {
+          if (active) {
+            setSelectedListId(savedId);
+          }
+        })
+        .catch(() => {});
       void triggerFocusSync({ requestNotificationPermission: true });
-    }, [triggerFocusSync]),
+      return () => {
+        active = false;
+      };
+    }, [db, triggerFocusSync]),
   );
 
-  const activeItems = useMemo(() => items.filter((item) => !item.boughtAt), [items]);
+  const resolvedLists = useMemo(
+    () => resolveShoppingLists(shoppingLists, text.defaultShoppingListName),
+    [shoppingLists, text.defaultShoppingListName],
+  );
+
+  const activeListIds = useMemo(
+    () => new Set(resolvedLists.map((list) => list.id)),
+    [resolvedLists],
+  );
+
+  const activeList = useMemo(
+    () => resolvedLists.find((list) => list.id === selectedListId) ?? resolvedLists[0],
+    [resolvedLists, selectedListId],
+  );
+
+  const { activeCountByListId, totalItemCountByListId } = useMemo(() => {
+    const activeCounts = new Map<string, number>();
+    const totalCounts = new Map<string, number>();
+
+    for (const item of items) {
+      const effectiveListId = resolveItemListId(item.listId, activeListIds);
+      totalCounts.set(effectiveListId, (totalCounts.get(effectiveListId) ?? 0) + 1);
+      if (!item.boughtAt) {
+        activeCounts.set(effectiveListId, (activeCounts.get(effectiveListId) ?? 0) + 1);
+      }
+    }
+
+    return {
+      activeCountByListId: activeCounts,
+      totalItemCountByListId: totalCounts,
+    };
+  }, [activeListIds, items]);
+
+  const currentListItems = useMemo(
+    () => items.filter((item) => resolveItemListId(item.listId, activeListIds) === activeList.id),
+    [activeList.id, activeListIds, items],
+  );
+
+  const activeItems = useMemo(
+    () => currentListItems.filter((item) => !item.boughtAt),
+    [currentListItems],
+  );
   const boughtSections = useMemo(
     () =>
-      getVisibleBoughtSections(items, language, {
+      getVisibleBoughtSections(currentListItems, language, {
         today: text.boughtToday,
         yesterday: text.boughtYesterday,
       }),
-    [items, language, text.boughtToday, text.boughtYesterday],
+    [currentListItems, language, text.boughtToday, text.boughtYesterday],
   );
   const visibleBoughtCount = useMemo(
     () => boughtSections.reduce((total, section) => total + section.items.length, 0),
     [boughtSections],
   );
   const hasVisibleItems = activeItems.length > 0 || visibleBoughtCount > 0;
+  const hasMultipleLists = resolvedLists.length > 1;
+
   const createdMetaLabels = useMemo(
     () => ({
       today: text.tasksDateToday,
@@ -155,6 +247,68 @@ export default function ShoppingListScreen() {
     }
   };
 
+  const handleSelectList = (listId: string) => {
+    setSelectedListId(listId);
+    triggerLightHaptic();
+    void saveSelectedShoppingListId(db, listId).catch(() => {});
+  };
+
+  const openNewListModal = () => {
+    setEditingList(null);
+    setListModalVisible(true);
+  };
+
+  const openEditListModal = (list: ResolvedShoppingList) => {
+    setEditingList(list);
+    setListModalVisible(true);
+  };
+
+  const handleSaveList = async (input: { name: string; color: string }) => {
+    setIsSavingList(true);
+    setErrorMessage(null);
+    try {
+      if (editingList) {
+        await updateShoppingList(db, editingList.id, input);
+      } else {
+        const created = await createShoppingList(db, input);
+        setSelectedListId(created.id);
+        await saveSelectedShoppingListId(db, created.id);
+      }
+      setListModalVisible(false);
+      setEditingList(null);
+      triggerLightHaptic();
+      await refreshData();
+      void triggerEditSync();
+    } catch (error) {
+      console.error('Failed to save shopping list.', error);
+      setErrorMessage(text.saveError);
+    } finally {
+      setIsSavingList(false);
+    }
+  };
+
+  const handleDeleteList = async (listId: string) => {
+    setIsSavingList(true);
+    setErrorMessage(null);
+    try {
+      await removeShoppingList(db, listId);
+      if (activeList.id === listId || selectedListId === listId) {
+        setSelectedListId(DEFAULT_SHOPPING_LIST_ID);
+        await saveSelectedShoppingListId(db, DEFAULT_SHOPPING_LIST_ID);
+      }
+      setListModalVisible(false);
+      setEditingList(null);
+      triggerLightHaptic();
+      await refreshData();
+      void triggerEditSync();
+    } catch (error) {
+      console.error('Failed to delete shopping list.', error);
+      setErrorMessage(text.saveError);
+    } finally {
+      setIsSavingList(false);
+    }
+  };
+
   const handleAdd = async () => {
     const name = itemName.trim();
     if (!name || isSaving) {
@@ -164,12 +318,19 @@ export default function ShoppingListScreen() {
     setIsSaving(true);
     setErrorMessage(null);
     try {
-      await addShoppingItem(db, name);
-      enqueueNotifyEvents([{ type: 'added', itemName: name }]);
+      await addShoppingItem(db, name, activeList.id);
+      enqueueNotifyEvents([
+        {
+          type: 'added',
+          itemName: name,
+          listId: activeList.id,
+          listName: hasMultipleLists ? activeList.name : null,
+        },
+      ]);
       triggerLightHaptic();
       setItemName('');
       Keyboard.dismiss();
-      await refreshItems();
+      await refreshData();
       void triggerEditSync();
     } catch (error) {
       console.error('Failed to add shopping item.', error);
@@ -185,13 +346,34 @@ export default function ShoppingListScreen() {
       const nextBought = !item.boughtAt;
       await setShoppingItemBought(db, item.id, nextBought);
       if (nextBought) {
-        enqueueNotifyEvents([{ type: 'bought', itemName: item.name }]);
+        enqueueNotifyEvents([
+          {
+            type: 'bought',
+            itemName: item.name,
+            listId: activeList.id,
+            listName: hasMultipleLists ? activeList.name : null,
+          },
+        ]);
       }
       triggerLightHaptic();
-      await refreshItems();
+      await refreshData();
       void triggerEditSync();
     } catch (error) {
       console.error('Failed to update shopping item.', error);
+      setErrorMessage(text.saveError);
+    }
+  };
+
+  const handleMoveItem = async (item: ShoppingItem, targetListId: string) => {
+    setMovingItem(null);
+    setErrorMessage(null);
+    try {
+      await moveShoppingItemToList(db, item.id, targetListId);
+      triggerLightHaptic();
+      await refreshData();
+      void triggerEditSync();
+    } catch (error) {
+      console.error('Failed to move shopping item.', error);
       setErrorMessage(text.saveError);
     }
   };
@@ -200,7 +382,7 @@ export default function ShoppingListScreen() {
     setErrorMessage(null);
     try {
       await removeShoppingItem(db, itemId);
-      await refreshItems();
+      await refreshData();
       void triggerEditSync();
     } catch (error) {
       console.error('Failed to remove shopping item.', error);
@@ -224,6 +406,14 @@ export default function ShoppingListScreen() {
       : syncStatus === 'synced'
         ? theme.primary
         : theme.textSecondary;
+
+  const destinationLists = useMemo(() => {
+    if (!movingItem) {
+      return [];
+    }
+    const currentItemListId = resolveItemListId(movingItem.listId, activeListIds);
+    return resolvedLists.filter((list) => list.id !== currentItemListId);
+  }, [activeListIds, movingItem, resolvedLists]);
 
   return (
     <SafeAreaView
@@ -298,8 +488,111 @@ export default function ShoppingListScreen() {
             </Pressable>
           </View>
 
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.listSwitcherContent}
+            style={styles.listSwitcher}>
+            {resolvedLists.map((list) => {
+              const selected = list.id === activeList.id;
+              const activeCount = activeCountByListId.get(list.id) ?? 0;
+              return (
+                <Pressable
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected }}
+                  key={list.id}
+                  onLongPress={() => openEditListModal(list)}
+                  onPress={() => handleSelectList(list.id)}
+                  style={({ pressed }) => [
+                    styles.listChip,
+                    selected
+                      ? { backgroundColor: list.color, borderColor: list.color }
+                      : { backgroundColor: theme.surface, borderColor: theme.border },
+                    pressed && styles.pressed,
+                  ]}>
+                  <View
+                    style={[
+                      styles.listChipDot,
+                      selected
+                        ? { backgroundColor: '#FFFFFF', borderColor: 'rgba(255,255,255,0.45)' }
+                        : { backgroundColor: list.color, borderColor: 'transparent' },
+                    ]}
+                  />
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.listChipText,
+                      { color: selected ? '#FFFFFF' : theme.text },
+                    ]}>
+                    {list.name}
+                  </Text>
+                  {activeCount > 0 ? (
+                    <View
+                      style={[
+                        styles.listChipBadge,
+                        {
+                          backgroundColor: selected
+                            ? 'rgba(255,255,255,0.24)'
+                            : theme.backgroundSelected,
+                        },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.listChipBadgeText,
+                          { color: selected ? '#FFFFFF' : theme.primary },
+                        ]}>
+                        {activeCount}
+                      </Text>
+                    </View>
+                  ) : null}
+                </Pressable>
+              );
+            })}
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={openNewListModal}
+              style={({ pressed }) => [
+                styles.newListChip,
+                { backgroundColor: theme.surface, borderColor: theme.borderStrong },
+                pressed && styles.pressed,
+              ]}>
+              <SymbolView
+                name={{ ios: 'plus', android: 'add', web: 'add' }}
+                size={15}
+                tintColor={theme.primary}
+              />
+              <Text style={[styles.newListChipText, { color: theme.primary }]}>
+                {text.newListButton}
+              </Text>
+            </Pressable>
+          </ScrollView>
+
           <View style={[styles.addCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-            <Text style={[styles.inputLabel, { color: theme.text }]}>{text.addLabel}</Text>
+            <View style={styles.addCardHeader}>
+              <View style={styles.addCardLabelGroup}>
+                <View style={[styles.addCardDot, { backgroundColor: activeList.color }]} />
+                <Text numberOfLines={1} style={[styles.inputLabel, { color: theme.text }]}>
+                  {hasMultipleLists ? `${text.addLabelToList}: ${activeList.name}` : text.addLabel}
+                </Text>
+              </View>
+              <Pressable
+                accessibilityLabel={text.editListAccessibility}
+                accessibilityRole="button"
+                hitSlop={8}
+                onPress={() => openEditListModal(activeList)}
+                style={({ pressed }) => [
+                  styles.editListButton,
+                  { backgroundColor: theme.background, borderColor: theme.border },
+                  pressed && styles.pressed,
+                ]}>
+                <SymbolView
+                  name={{ ios: 'pencil', android: 'edit', web: 'edit' }}
+                  size={14}
+                  tintColor={theme.textSecondary}
+                />
+              </Pressable>
+            </View>
             <View style={styles.inputRow}>
               <TextInput
                 accessibilityLabel={text.addLabel}
@@ -351,7 +644,7 @@ export default function ShoppingListScreen() {
               <Text style={[styles.errorText, { color: theme.error }]}>{errorMessage}</Text>
               <Pressable
                 accessibilityRole="button"
-                onPress={() => void refreshItems()}
+                onPress={() => void refreshData()}
                 style={styles.retryButton}>
                 <Text style={[styles.retryText, { color: theme.error }]}>{text.retry}</Text>
               </Pressable>
@@ -364,10 +657,12 @@ export default function ShoppingListScreen() {
             <View style={styles.itemsList}>
               {activeItems.map((item) => (
                 <ShoppingItemRow
+                  canMove={hasMultipleLists}
                   createdMetaLabels={createdMetaLabels}
                   item={item}
                   key={item.id}
                   language={language}
+                  onRequestMove={setMovingItem}
                   onRemove={handleRemove}
                   onToggleBought={handleToggleBought}
                   text={text}
@@ -408,10 +703,12 @@ export default function ShoppingListScreen() {
                     <View style={styles.itemsList}>
                       {section.items.map((item) => (
                         <ShoppingItemRow
+                          canMove={hasMultipleLists}
                           createdMetaLabels={createdMetaLabels}
                           item={item}
                           key={item.id}
                           language={language}
+                          onRequestMove={setMovingItem}
                           onRemove={handleRemove}
                           onToggleBought={handleToggleBought}
                           text={text}
@@ -425,6 +722,86 @@ export default function ShoppingListScreen() {
           ) : null}
         </ScrollView>
       </KeyboardAvoidingView>
+
+      <ShoppingListEditorModal
+        isSaving={isSavingList}
+        itemCount={editingList ? (totalItemCountByListId.get(editingList.id) ?? 0) : 0}
+        list={editingList}
+        onClose={() => {
+          setListModalVisible(false);
+          setEditingList(null);
+        }}
+        onDelete={handleDeleteList}
+        onSave={handleSaveList}
+        visible={listModalVisible}
+      />
+
+      <Modal
+        animationType="fade"
+        onRequestClose={() => setMovingItem(null)}
+        transparent
+        visible={movingItem !== null}>
+        <View style={styles.moveOverlay}>
+          <Pressable
+            accessibilityLabel={text.taskCancelButton}
+            onPress={() => setMovingItem(null)}
+            style={styles.moveBackdrop}
+          />
+          <View
+            style={[
+              styles.moveSheet,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}>
+            <View style={styles.moveHeader}>
+              <Text style={[styles.moveTitle, { color: theme.text }]}>{text.moveItemTitle}</Text>
+              {movingItem ? (
+                <Text numberOfLines={1} style={[styles.moveSubtitle, { color: theme.textSecondary }]}>
+                  {movingItem.name}
+                </Text>
+              ) : null}
+            </View>
+            <View style={styles.moveOptions}>
+              {destinationLists.map((list) => (
+                <Pressable
+                  accessibilityRole="button"
+                  key={list.id}
+                  onPress={() => {
+                    if (movingItem) {
+                      void handleMoveItem(movingItem, list.id);
+                    }
+                  }}
+                  style={({ pressed }) => [
+                    styles.moveOptionRow,
+                    { backgroundColor: theme.background, borderColor: theme.border },
+                    pressed && styles.pressed,
+                  ]}>
+                  <View style={[styles.moveOptionDot, { backgroundColor: list.color }]} />
+                  <Text numberOfLines={1} style={[styles.moveOptionName, { color: theme.text }]}>
+                    {list.name}
+                  </Text>
+                  <SymbolView
+                    name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+                    size={16}
+                    tintColor={theme.textMuted}
+                  />
+                </Pressable>
+              ))}
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setMovingItem(null)}
+              style={({ pressed }) => [
+                styles.moveCancelButton,
+                { borderColor: theme.border },
+                pressed && styles.pressed,
+              ]}>
+              <Text style={[styles.moveCancelText, { color: theme.textSecondary }]}>
+                {text.taskCancelButton}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -432,6 +809,7 @@ export default function ShoppingListScreen() {
 interface ShoppingItemRowProps {
   item: ShoppingItem;
   language: Language;
+  canMove: boolean;
   createdMetaLabels: {
     today: string;
     tomorrow: string;
@@ -439,6 +817,7 @@ interface ShoppingItemRowProps {
     addedPrefix: string;
   };
   onToggleBought: (item: ShoppingItem) => void;
+  onRequestMove: (item: ShoppingItem) => void;
   onRemove: (id: string) => void;
   text: Translation;
 }
@@ -446,8 +825,10 @@ interface ShoppingItemRowProps {
 function ShoppingItemRow({
   item,
   language,
+  canMove,
   createdMetaLabels,
   onToggleBought,
+  onRequestMove,
   onRemove,
   text,
 }: ShoppingItemRowProps) {
@@ -499,11 +880,28 @@ function ShoppingItemRow({
           ) : null}
         </View>
       </Pressable>
+      {canMove ? (
+        <Pressable
+          accessibilityLabel={`${text.moveItemAccessibility}: ${item.name}`}
+          accessibilityRole="button"
+          onPress={() => onRequestMove(item)}
+          style={({ pressed }) => [styles.actionIconButton, pressed && styles.pressed]}>
+          <SymbolView
+            name={{
+              ios: 'arrow.left.arrow.right',
+              android: 'swap_horiz',
+              web: 'swap_horiz',
+            }}
+            size={16}
+            tintColor={theme.textMuted}
+          />
+        </Pressable>
+      ) : null}
       <Pressable
         accessibilityLabel={`${text.removeItem}: ${item.name}`}
         accessibilityRole="button"
         onPress={() => void onRemove(item.id)}
-        style={({ pressed }) => [styles.removeButton, pressed && styles.pressed]}>
+        style={({ pressed }) => [styles.actionIconButton, pressed && styles.pressed]}>
         <SymbolView
           name={{ ios: 'xmark', android: 'close', web: 'close' }}
           size={16}
@@ -557,7 +955,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     paddingHorizontal: 13,
     paddingVertical: 11,
-    marginBottom: 19,
+    marginBottom: 16,
     gap: 7,
   },
   syncStatusMain: { flexDirection: 'row', alignItems: 'center', gap: 9 },
@@ -566,13 +964,95 @@ const styles = StyleSheet.create({
   syncErrorText: { fontSize: 11, lineHeight: 15 },
   syncAction: { alignSelf: 'flex-start', minHeight: 32, justifyContent: 'center', paddingHorizontal: 2 },
   syncActionText: { fontSize: 12, fontWeight: '700' },
+  listSwitcher: {
+    marginBottom: 16,
+  },
+  listSwitcherContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 2,
+  },
+  listChip: {
+    minHeight: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 13,
+    borderRadius: 20,
+    borderWidth: 1,
+    maxWidth: 210,
+  },
+  listChipDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    borderWidth: 1,
+  },
+  listChipText: {
+    fontSize: 13,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  listChipBadge: {
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    paddingHorizontal: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  listChipBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  newListChip: {
+    minHeight: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 13,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+  },
+  newListChipText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
   addCard: {
     borderRadius: 23,
     borderWidth: 1,
     padding: 16,
     marginBottom: 27,
   },
-  inputLabel: { fontSize: 13, fontWeight: '700', marginBottom: 10 },
+  addCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginBottom: 10,
+  },
+  addCardLabelGroup: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  addCardDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+  },
+  inputLabel: { fontSize: 13, fontWeight: '700', flexShrink: 1 },
+  editListButton: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   inputRow: { flexDirection: 'row', gap: 10 },
   input: {
     flex: 1,
@@ -627,7 +1107,7 @@ const styles = StyleSheet.create({
   itemName: { fontSize: 16, lineHeight: 22, fontWeight: '500' },
   itemCreatedMeta: { fontSize: 12, lineHeight: 16 },
   itemNameBought: { textDecorationLine: 'line-through' },
-  removeButton: { width: 40, height: 44, alignItems: 'center', justifyContent: 'center' },
+  actionIconButton: { width: 38, height: 44, alignItems: 'center', justifyContent: 'center' },
   emptyCard: {
     alignItems: 'center',
     borderWidth: 1,
@@ -666,6 +1146,67 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 0.4,
     textTransform: 'uppercase',
+  },
+  moveOverlay: {
+    flex: 1,
+    justifyContent: 'center',
+    paddingHorizontal: 22,
+  },
+  moveBackdrop: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+  },
+  moveSheet: {
+    width: '100%',
+    maxWidth: 420,
+    alignSelf: 'center',
+    borderRadius: 22,
+    borderWidth: 1,
+    padding: 18,
+    gap: 14,
+  },
+  moveHeader: {
+    gap: 4,
+  },
+  moveTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+  },
+  moveSubtitle: {
+    fontSize: 13,
+  },
+  moveOptions: {
+    gap: 8,
+  },
+  moveOptionRow: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+  },
+  moveOptionDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+  },
+  moveOptionName: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  moveCancelButton: {
+    minHeight: 44,
+    borderWidth: 1,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  moveCancelText: {
+    fontSize: 14,
+    fontWeight: '600',
   },
   disabled: { opacity: 0.45 },
   pressed: { opacity: 0.75 },

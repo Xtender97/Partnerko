@@ -12,15 +12,22 @@ import {
   type SharedExpenseItem,
   type SharedMonthlyBudget,
   type SharedShoppingItem,
+  type SharedShoppingList,
   type SharedTaskItem,
   type SyncableExpenseCategory,
   type SyncableExpenseItem,
   type SyncableMonthlyBudget,
   type SyncableShoppingItem,
+  type SyncableShoppingList,
   type SyncableTaskItem,
   type TaskItem,
 } from '@/storage/database';
 import { normalizeAuthorName } from '@/utils/author';
+import {
+  DEFAULT_SHOPPING_LIST_ID,
+  normalizeShoppingListColor,
+  toStorageListId,
+} from '@/utils/shopping-list';
 import {
   CUSTOM_CATEGORY_COLORS,
   isValidMonthKey,
@@ -74,6 +81,7 @@ export interface LocalDeviceRegistrationInput {
 }
 
 export interface SharedShoppingFile {
+  shoppingLists: SharedShoppingList[];
   items: SharedShoppingItem[];
   tasks: SharedTaskItem[];
   expenses: SharedExpenseItem[];
@@ -590,6 +598,47 @@ function parseSharedMonthlyBudgets(value: unknown): SharedMonthlyBudget[] {
   });
 }
 
+function parseSharedShoppingLists(value: unknown): SharedShoppingList[] {
+  if (value === undefined) {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    throw new Error('The shared Drive file contains an unsupported shopping-lists format.');
+  }
+
+  const ids = new Set<string>();
+  return value.map((list): SharedShoppingList => {
+    if (
+      !isRecord(list) ||
+      typeof list.id !== 'string' ||
+      !list.id.trim() ||
+      typeof list.name !== 'string' ||
+      !list.name.trim() ||
+      !(list.color === null || list.color === undefined || typeof list.color === 'string') ||
+      !isValidTimestamp(list.createdAt) ||
+      !isValidTimestamp(list.updatedAt) ||
+      !isOptionalTimestamp(list.deletedAt)
+    ) {
+      throw new Error('The shared Drive file contains an invalid shopping list.');
+    }
+
+    const id = list.id.trim();
+    if (ids.has(id)) {
+      throw new Error('The shared Drive file contains duplicate shopping lists.');
+    }
+    ids.add(id);
+
+    return {
+      id,
+      name: list.name.trim(),
+      color: normalizeShoppingListColor(typeof list.color === 'string' ? list.color : null),
+      createdAt: list.createdAt,
+      updatedAt: list.updatedAt,
+      deletedAt: id === DEFAULT_SHOPPING_LIST_ID ? null : (list.deletedAt ?? null),
+    };
+  });
+}
+
 export function parseSharedShoppingFile(value: unknown): SharedShoppingFile {
   if (
     !isRecord(value) ||
@@ -606,6 +655,7 @@ export function parseSharedShoppingFile(value: unknown): SharedShoppingFile {
       !isRecord(item) ||
       typeof item.id !== 'string' ||
       typeof item.name !== 'string' ||
+      !(item.listId === undefined || item.listId === null || typeof item.listId === 'string') ||
       !isOptionalAuthor(item.createdBy) ||
       !isValidTimestamp(item.createdAt) ||
       !isValidTimestamp(item.updatedAt) ||
@@ -622,6 +672,7 @@ export function parseSharedShoppingFile(value: unknown): SharedShoppingFile {
     return {
       id: item.id,
       name: item.name,
+      listId: toStorageListId(typeof item.listId === 'string' ? item.listId : null),
       createdBy: normalizeAuthorName(typeof item.createdBy === 'string' ? item.createdBy : null),
       createdAt: item.createdAt,
       updatedAt: item.updatedAt,
@@ -631,6 +682,7 @@ export function parseSharedShoppingFile(value: unknown): SharedShoppingFile {
   });
 
   return {
+    shoppingLists: parseSharedShoppingLists(value.shoppingLists),
     items,
     tasks: parseSharedTasks(value.tasks),
     expenses: parseSharedExpenses(value.expenses),
@@ -695,10 +747,68 @@ function needsDeviceRegistrationUpdate(
   );
 }
 
+function toSharedShoppingList(list: SyncableShoppingList): SharedShoppingList {
+  return {
+    id: list.id,
+    name: list.name,
+    color: normalizeShoppingListColor(list.color),
+    createdAt: list.createdAt,
+    updatedAt: list.updatedAt,
+    deletedAt: list.id === DEFAULT_SHOPPING_LIST_ID ? null : list.deletedAt,
+  };
+}
+
+function chooseNewerShoppingList(
+  first: SharedShoppingList,
+  second: SharedShoppingList,
+): SharedShoppingList {
+  const firstTime = Date.parse(first.updatedAt);
+  const secondTime = Date.parse(second.updatedAt);
+  if (firstTime !== secondTime) {
+    return firstTime > secondTime ? first : second;
+  }
+  if (Boolean(first.deletedAt) !== Boolean(second.deletedAt)) {
+    return first.deletedAt ? first : second;
+  }
+
+  const firstValue = JSON.stringify([first.name, first.color, first.createdAt, first.deletedAt]);
+  const secondValue = JSON.stringify([
+    second.name,
+    second.color,
+    second.createdAt,
+    second.deletedAt,
+  ]);
+  return firstValue >= secondValue ? first : second;
+}
+
+function mergeShoppingLists(
+  first: SharedShoppingList[],
+  second: SharedShoppingList[],
+): SharedShoppingList[] {
+  const listsById = new Map<string, SharedShoppingList>();
+  for (const list of [...first, ...second]) {
+    const normalized: SharedShoppingList = {
+      ...list,
+      color: normalizeShoppingListColor(list.color),
+      deletedAt: list.id === DEFAULT_SHOPPING_LIST_ID ? null : list.deletedAt,
+    };
+    const existing = listsById.get(normalized.id);
+    listsById.set(
+      normalized.id,
+      existing ? chooseNewerShoppingList(existing, normalized) : normalized,
+    );
+  }
+
+  return [...listsById.values()].sort((firstList, secondList) =>
+    firstList.id < secondList.id ? -1 : firstList.id > secondList.id ? 1 : 0,
+  );
+}
+
 function toSharedShoppingItem(item: SyncableShoppingItem): SharedShoppingItem {
   return {
     id: item.id,
     name: item.name,
+    listId: toStorageListId(item.listId),
     createdBy: item.createdBy,
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
@@ -722,6 +832,7 @@ function chooseNewerShoppingItem(
 
   const firstValue = JSON.stringify([
     first.name,
+    first.listId,
     first.createdBy,
     first.createdAt,
     first.boughtAt,
@@ -729,6 +840,7 @@ function chooseNewerShoppingItem(
   ]);
   const secondValue = JSON.stringify([
     second.name,
+    second.listId,
     second.createdBy,
     second.createdAt,
     second.boughtAt,
@@ -1024,21 +1136,27 @@ export function shoppingListContents(
   expenses: SharedExpenseItem[] = [],
   expenseCategories: SharedExpenseCategory[] = [],
   monthlyBudgets: SharedMonthlyBudget[] = [],
+  shoppingLists: SharedShoppingList[] = [],
 ): string {
-  const normalizedItems = items.map((item) => ({
-    id: item.id,
-    name: item.name,
-    createdBy: item.createdBy,
-    createdAt: item.createdAt,
-    updatedAt: item.updatedAt,
-    boughtAt: item.boughtAt,
-    deletedAt: item.deletedAt,
-  }));
+  const normalizedItems = items.map((item) => {
+    const normalizedListId = toStorageListId(item.listId);
+    return {
+      id: item.id,
+      name: item.name,
+      ...(normalizedListId ? { listId: normalizedListId } : {}),
+      createdBy: item.createdBy,
+      createdAt: item.createdAt,
+      updatedAt: item.updatedAt,
+      boughtAt: item.boughtAt,
+      deletedAt: item.deletedAt,
+    };
+  });
 
   const payload: {
     app: 'Partnerko';
     schemaVersion: 1;
-    items: SharedShoppingItem[];
+    shoppingLists?: SharedShoppingList[];
+    items: (Omit<SharedShoppingItem, 'listId'> & { listId?: string })[];
     tasks?: SharedTaskItem[];
     expenses?: SharedExpenseItem[];
     expenseCategories?: SharedExpenseCategory[];
@@ -1049,6 +1167,17 @@ export function shoppingListContents(
     schemaVersion: 1,
     items: normalizedItems,
   };
+
+  if (shoppingLists.length > 0) {
+    payload.shoppingLists = shoppingLists.map((list) => ({
+      id: list.id,
+      name: list.name,
+      color: normalizeShoppingListColor(list.color),
+      createdAt: list.createdAt,
+      updatedAt: list.updatedAt,
+      deletedAt: list.id === DEFAULT_SHOPPING_LIST_ID ? null : list.deletedAt,
+    }));
+  }
 
   if (tasks.length > 0) {
     payload.tasks = tasks.map((task) => ({
@@ -1134,6 +1263,7 @@ function serializeSharedShoppingFile(file: SharedShoppingFile): string {
     file.expenses,
     file.expenseCategories,
     file.monthlyBudgets,
+    file.shoppingLists,
   );
 }
 
@@ -1354,6 +1484,10 @@ export async function runDriveSync(
     const remoteRead = await readRemoteFileWithMeta(access, connection.fileId, fetchImpl, now);
     const remoteFile = remoteRead.file;
 
+    const mergedShoppingLists = mergeShoppingLists(
+      snapshot.shoppingLists.map(toSharedShoppingList),
+      remoteFile.shoppingLists,
+    );
     const mergedItems = mergeShoppingItems(
       snapshot.items.map(toSharedShoppingItem),
       remoteFile.items,
@@ -1382,6 +1516,7 @@ export async function runDriveSync(
     );
 
     const mergedFile: SharedShoppingFile = {
+      shoppingLists: mergedShoppingLists,
       items: mergedItems,
       tasks: mergedTasks,
       expenses: mergedExpenses,
@@ -1438,6 +1573,7 @@ export async function runDriveSync(
     }
 
     const applyResult = await applySyncedSnapshot(db, snapshot, {
+      shoppingLists: confirmedFile.shoppingLists,
       items: confirmedFile.items,
       tasks: confirmedFile.tasks,
       expenses: confirmedFile.expenses,

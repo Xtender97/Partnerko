@@ -6,6 +6,7 @@ import { afterEach, test } from 'node:test';
 import {
   clearCachedDriveAccessToken,
   getCachedDriveAccessToken,
+  parseSharedShoppingFile,
   resetDriveSyncCache,
   runDriveSync,
   setCachedDriveAccessToken,
@@ -19,10 +20,13 @@ import {
   applySyncedSnapshot,
   createExpense,
   createExpenseCategory,
+  createShoppingList,
   createTask,
   getShoppingItems,
+  getShoppingLists,
   getSyncLocalSnapshot,
   saveDriveConnection,
+  updateShoppingList,
   upsertMonthlyBudget,
 } from '@/storage/database';
 import { createTestDatabase } from './helpers/mock-sqlite';
@@ -165,6 +169,7 @@ test('no-op read fast path performs 1 metadata GET, 0 media downloads, and 0 SQL
       {
         id: 'item-1',
         name: 'Mleko',
+        listId: null,
         createdBy: 'Alex',
         createdAt: '2026-12-01T10:00:00.000Z',
         updatedAt: '2026-12-01T10:00:00.000Z',
@@ -258,7 +263,7 @@ test('local device pushToken or language change bypasses no-op and uploads updat
   }
 });
 
-test('normal write fast path syncs all 5 tables and skips verify read when version increments by 1', async () => {
+test('normal write fast path syncs all 6 tables and skips verify read when version increments by 1', async () => {
   const testDb = await createTestDatabase();
   try {
     const db = testDb.asSQLiteDatabase();
@@ -268,7 +273,9 @@ test('normal write fast path syncs all 5 tables and skips verify read when versi
       webViewLink: 'https://drive.google.com/open?id=file-1',
     });
 
+    const pharmacyList = await createShoppingList(db, { name: 'Apoteka', color: '#4D738A' });
     await addShoppingItem(db, 'Hleb');
+    await addShoppingItem(db, 'Vitamin D', pharmacyList.id);
     await createTask(db, { title: 'Plati struju', remindAt: '2026-12-20T09:00:00.000Z' });
     const category = await createExpenseCategory(db, { name: 'Kafa', color: '#42674F' });
     await createExpense(db, {
@@ -297,7 +304,7 @@ test('normal write fast path syncs all 5 tables and skips verify read when versi
     );
 
     assert.ok(result);
-    assert.equal(result.itemCount, 1);
+    assert.equal(result.itemCount, 2);
     assert.equal(result.taskCount, 1);
     assert.equal(result.expenseCount, 1);
     assert.equal(result.didRemoteChange, true);
@@ -308,7 +315,8 @@ test('normal write fast path syncs all 5 tables and skips verify read when versi
     assert.equal(server.requests.filter((r) => r.method === 'GET').length, 2);
 
     const snapshot = await getSyncLocalSnapshot(db);
-    assert.equal(snapshot.items[0]?.syncState, 'synced');
+    assert.equal(snapshot.shoppingLists[0]?.syncState, 'synced');
+    assert.equal(snapshot.items.every((item) => item.syncState === 'synced'), true);
     assert.equal(snapshot.tasks[0]?.syncState, 'synced');
     assert.equal(snapshot.expenses[0]?.syncState, 'synced');
     assert.equal(snapshot.expenseCategories[0]?.syncState, 'synced');
@@ -333,6 +341,7 @@ test('concurrent partner write triggers verify-read fallback, merges both writes
     const partnerItem = {
       id: 'partner-item-1',
       name: 'Partner Item',
+      listId: null,
       createdBy: 'Partner',
       createdAt: '2026-12-10T11:00:00.000Z',
       updatedAt: '2026-12-10T11:00:00.000Z',
@@ -397,6 +406,7 @@ test('parallel fields vs alt=media checksum mismatch forces safe verify-read fal
       {
         id: 'old-id',
         name: 'Stale',
+        listId: null,
         createdBy: null,
         createdAt: '2026-12-01T00:00:00.000Z',
         updatedAt: '2026-12-01T00:00:00.000Z',
@@ -439,6 +449,7 @@ test('mid-sync local edit is preserved by snapshot guard and uploaded on retry',
     const remoteOnlyItem = {
       id: 'remote-1',
       name: 'Remote First',
+      listId: null,
       createdBy: 'Partner',
       createdAt: '2026-12-10T09:00:00.000Z',
       updatedAt: '2026-12-10T09:00:00.000Z',
@@ -542,6 +553,7 @@ test('applySyncedSnapshot skips unchanged synced rows across 200+ seeded records
     const initialItems = Array.from({ length: 100 }, (_, i) => ({
       id: `item-${String(i).padStart(3, '0')}`,
       name: `Item ${i}`,
+      listId: null,
       createdBy: 'Alex',
       createdAt: '2026-12-01T00:00:00.000Z',
       updatedAt: '2026-12-01T00:00:00.000Z',
@@ -581,6 +593,7 @@ test('applySyncedSnapshot skips unchanged synced rows across 200+ seeded records
 
     const seedSnapshot = await getSyncLocalSnapshot(db);
     await applySyncedSnapshot(db, seedSnapshot, {
+      shoppingLists: [],
       items: initialItems,
       tasks: initialTasks,
       expenses: initialExpenses,
@@ -602,6 +615,7 @@ test('applySyncedSnapshot skips unchanged synced rows across 200+ seeded records
     );
 
     const applyResult = await applySyncedSnapshot(db, snapshotBefore, {
+      shoppingLists: [],
       items: updatedItems,
       tasks: initialTasks,
       expenses: initialExpenses,
@@ -614,6 +628,157 @@ test('applySyncedSnapshot skips unchanged synced rows across 200+ seeded records
     // Only 2 writes out of 200 rows: item-010 sync_state flip + item-050 update.
     assert.equal(applyResult.writesExecuted, 2);
     assert.equal(testDb.runAsyncCalls, 2);
+  } finally {
+    testDb.close();
+  }
+});
+
+test('legacy Drive JSON without shoppingLists or item.listId parses cleanly and syncs without rewriting remote', async () => {
+  const legacyRaw = JSON.stringify({
+    app: 'Partnerko',
+    schemaVersion: 1,
+    items: [
+      {
+        id: 'legacy-1',
+        name: 'Hleb',
+        createdBy: 'Ana',
+        createdAt: '2026-12-01T08:00:00.000Z',
+        updatedAt: '2026-12-01T08:00:00.000Z',
+        boughtAt: null,
+        deletedAt: null,
+      },
+    ],
+  });
+
+  const parsed = parseSharedShoppingFile(JSON.parse(legacyRaw));
+  assert.deepEqual(parsed.shoppingLists, []);
+  assert.equal(parsed.items[0]?.listId, null);
+
+  const testDb = await createTestDatabase();
+  try {
+    const db = testDb.asSQLiteDatabase();
+    await saveDriveConnection(db, {
+      fileId: 'file-1',
+      accountEmail: 'alex@example.com',
+      webViewLink: 'https://drive.google.com/open?id=file-1',
+    });
+
+    const server = new MockDriveServer(legacyRaw);
+    const { access } = createAccess('alex@example.com');
+    const result = await runDriveSync(
+      db,
+      { localDevice: { deviceId: 'dev-1', pushToken: null, language: 'sr' } },
+      {
+        fetchImpl: server.getFetch(),
+        getDriveAccessForSync: async () => access,
+        computeHash: computeNodeHash,
+      },
+    );
+
+    assert.ok(result);
+    assert.equal(result.didRemoteChange, false);
+    assert.equal(server.requests.filter((r) => r.method === 'PATCH').length, 0);
+
+    const items = await getShoppingItems(db);
+    assert.equal(items.length, 1);
+    assert.equal(items[0]?.listId, null);
+  } finally {
+    testDb.close();
+  }
+});
+
+test('syncs multiple shoppingLists with LWW conflict resolution and skips unchanged synced list rows', async () => {
+  const testDb = await createTestDatabase();
+  try {
+    const db = testDb.asSQLiteDatabase();
+    await saveDriveConnection(db, {
+      fileId: 'file-1',
+      accountEmail: 'alex@example.com',
+      webViewLink: 'https://drive.google.com/open?id=file-1',
+    });
+
+    const localList = await createShoppingList(db, { name: 'DM', color: '#7E6586' });
+    await addShoppingItem(db, 'Šampon', localList.id);
+    await updateShoppingList(db, 'default', { name: 'Prodavnica', color: '#42674F' });
+
+    const remoteOlderDefault = {
+      id: 'default',
+      name: 'Stari naziv',
+      color: '#B86E52',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const remoteCustomList = {
+      id: 'list-ikea',
+      name: 'IKEA',
+      color: '#4D738A',
+      createdAt: '2026-12-05T10:00:00.000Z',
+      updatedAt: '2026-12-05T10:00:00.000Z',
+      deletedAt: null,
+    };
+
+    const server = new MockDriveServer(
+      shoppingListContents(
+        [
+          {
+            id: 'item-ikea-1',
+            name: 'Sveće',
+            listId: 'list-ikea',
+            createdBy: 'Partner',
+            createdAt: '2026-12-05T10:05:00.000Z',
+            updatedAt: '2026-12-05T10:05:00.000Z',
+            boughtAt: null,
+            deletedAt: null,
+          },
+        ],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [remoteOlderDefault, remoteCustomList],
+      ),
+    );
+
+    const { access } = createAccess('alex@example.com');
+    const result = await runDriveSync(
+      db,
+      { localDevice: { deviceId: 'dev-1', pushToken: null, language: 'sr' } },
+      {
+        fetchImpl: server.getFetch(),
+        getDriveAccessForSync: async () => access,
+        computeHash: computeNodeHash,
+      },
+    );
+
+    assert.ok(result);
+    assert.equal(result.itemCount, 2);
+    assert.equal(result.didRemoteChange, true);
+
+    const lists = await getShoppingLists(db);
+    assert.equal(lists.length, 3);
+    assert.equal(lists.find((l) => l.id === 'default')?.name, 'Prodavnica');
+    assert.equal(lists.find((l) => l.id === 'list-ikea')?.name, 'IKEA');
+    assert.equal(lists.find((l) => l.id === localList.id)?.name, 'DM');
+
+    const items = await getShoppingItems(db);
+    assert.equal(items.find((i) => i.name === 'Šampon')?.listId, localList.id);
+    assert.equal(items.find((i) => i.name === 'Sveće')?.listId, 'list-ikea');
+
+    // Verify applySyncedSnapshot skips unchanged synced shoppingLists rows.
+    const snapshotBefore = await getSyncLocalSnapshot(db);
+    testDb.resetRunCounter();
+    const applyResult = await applySyncedSnapshot(db, snapshotBefore, {
+      shoppingLists: snapshotBefore.shoppingLists.map(({ syncState: _s, ...rest }) => rest),
+      items: snapshotBefore.items.map(({ syncState: _s, ...rest }) => rest),
+      tasks: [],
+      expenses: [],
+      expenseCategories: [],
+      monthlyBudgets: [],
+    });
+    assert.equal(applyResult.writesExecuted, 0);
+    assert.equal(testDb.runAsyncCalls, 0);
   } finally {
     testDb.close();
   }

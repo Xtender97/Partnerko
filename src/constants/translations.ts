@@ -273,17 +273,35 @@ export interface Translation {
   profileNameSaveButton: string;
   profileNameSavedMessage: string;
   profileNameSaveError: string;
+  defaultShoppingListName: string;
+  newListButton: string;
+  editListAccessibility: string;
+  listEditorNewTitle: string;
+  listEditorEditTitle: string;
+  listNameLabel: string;
+  listNamePlaceholder: string;
+  listNameRequiredError: string;
+  listColorLabel: string;
+  listDefaultCannotDeleteNote: string;
+  listDeleteButton: string;
+  listDeleteConfirmTitle: string;
+  listDeleteConfirmEmpty: string;
+  listDeleteConfirmWithItems: string;
+  listDeleteConfirmButton: string;
+  moveItemAccessibility: string;
+  moveItemTitle: string;
+  addLabelToList: string;
 }
 
 export const translations: Record<Language, Translation> = {
   sr: {
-    navShopping: 'Lista',
+    navShopping: 'Liste',
     navTasks: 'Zadaci',
     navSpending: 'Troškovi',
     navSettings: 'Podešavanja',
     brand: 'PARTNERKO',
     heroTitle: 'Šta nam treba?',
-    heroSubtitle: 'Sve što vam treba, na jednoj zajedničkoj listi.',
+    heroSubtitle: 'Sve što vam treba, na zajedničkim listama.',
     listCountSuffix: 'na listi',
     addLabel: 'Dodaj namirnicu',
     itemPlaceholder: 'Npr. mleko ili hleb',
@@ -580,15 +598,35 @@ export const translations: Record<Language, Translation> = {
     profileNameSaveButton: 'Sačuvaj ime',
     profileNameSavedMessage: 'Ime je sačuvano za nove stavke.',
     profileNameSaveError: 'Nije moguće sačuvati ime.',
+    defaultShoppingListName: 'Glavna lista',
+    newListButton: 'Nova lista',
+    editListAccessibility: 'Izmeni listu',
+    listEditorNewTitle: 'Nova lista',
+    listEditorEditTitle: 'Izmeni listu',
+    listNameLabel: 'Naziv liste',
+    listNamePlaceholder: 'Npr. Apoteka, DM, IKEA',
+    listNameRequiredError: 'Unesi naziv liste.',
+    listColorLabel: 'Boja liste',
+    listDefaultCannotDeleteNote:
+      'Glavna lista se ne može obrisati, ali možeš da joj promeniš naziv i boju.',
+    listDeleteButton: 'Obriši listu',
+    listDeleteConfirmTitle: 'Obrisati ovu listu?',
+    listDeleteConfirmEmpty: 'Ova lista će biti uklonjena sa oba telefona.',
+    listDeleteConfirmWithItems:
+      'Obrisati listu zajedno sa njenim stavkama? Ova izmena će se sinhronizovati na oba telefona.',
+    listDeleteConfirmButton: 'Potvrdi brisanje',
+    moveItemAccessibility: 'Premesti u drugu listu',
+    moveItemTitle: 'Premesti u listu',
+    addLabelToList: 'Dodaj u',
   },
   en: {
-    navShopping: 'List',
+    navShopping: 'Lists',
     navTasks: 'Tasks',
     navSpending: 'Spending',
     navSettings: 'Settings',
     brand: 'PARTNERKO',
     heroTitle: 'What do we need?',
-    heroSubtitle: 'Everything you need, on one shared list.',
+    heroSubtitle: 'Everything you need, organized in shared lists.',
     listCountSuffix: 'on your list',
     addLabel: 'Add an item',
     itemPlaceholder: 'e.g. milk or bread',
@@ -883,5 +921,25 @@ export const translations: Record<Language, Translation> = {
     profileNameSaveButton: 'Save name',
     profileNameSavedMessage: 'Name saved for new items.',
     profileNameSaveError: 'Could not save your name.',
+    defaultShoppingListName: 'Main list',
+    newListButton: 'New list',
+    editListAccessibility: 'Edit list',
+    listEditorNewTitle: 'New list',
+    listEditorEditTitle: 'Edit list',
+    listNameLabel: 'List name',
+    listNamePlaceholder: 'e.g. Pharmacy, Home, Trip',
+    listNameRequiredError: 'Enter a list name.',
+    listColorLabel: 'List color',
+    listDefaultCannotDeleteNote:
+      'The main list cannot be deleted, but you can change its name and color.',
+    listDeleteButton: 'Delete list',
+    listDeleteConfirmTitle: 'Delete this list?',
+    listDeleteConfirmEmpty: 'This list will be removed from both phones.',
+    listDeleteConfirmWithItems:
+      'Delete this list along with its items? This change will sync to both phones.',
+    listDeleteConfirmButton: 'Confirm delete',
+    moveItemAccessibility: 'Move to another list',
+    moveItemTitle: 'Move to list',
+    addLabelToList: 'Add to',
   },
 } as const;

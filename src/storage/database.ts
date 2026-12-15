@@ -9,14 +9,42 @@ import {
   type ReceiptLineItem,
 } from '@/utils/spending';
 import {
+  DEFAULT_SHOPPING_LIST_ID,
+  MAX_SHOPPING_LIST_NAME_LENGTH,
+  normalizeShoppingListColor,
+  toStorageListId,
+} from '@/utils/shopping-list';
+import {
   advanceRecurringTaskDates,
   clampRecurrenceInterval,
   type RecurrenceUnit,
 } from '@/utils/tasks';
 
+export interface ShoppingList {
+  id: string;
+  name: string;
+  color: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SharedShoppingList extends ShoppingList {
+  deletedAt: string | null;
+}
+
+export interface SyncableShoppingList extends SharedShoppingList {
+  syncState: string;
+}
+
+export interface ShoppingListInput {
+  name: string;
+  color?: string | null;
+}
+
 export interface ShoppingItem {
   id: string;
   name: string;
+  listId: string | null;
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;
@@ -148,9 +176,23 @@ export interface SyncableMonthlyBudget extends SharedMonthlyBudget {
   syncState: string;
 }
 
+interface ShoppingListRow {
+  id: string;
+  name: string;
+  color: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface SyncableShoppingListRow extends ShoppingListRow {
+  deletedAt: string | null;
+  syncState: string;
+}
+
 interface ShoppingItemRow {
   id: string;
   name: string;
+  listId: string | null;
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;
@@ -288,6 +330,287 @@ export async function initializeDatabase(db: SQLiteDatabase) {
       PRAGMA user_version = 4;
     `);
   }
+
+  if (currentVersion < 5) {
+    await db.execAsync(`
+      PRAGMA journal_mode = 'wal';
+      CREATE TABLE IF NOT EXISTS shopping_lists (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        color TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        sync_state TEXT NOT NULL DEFAULT 'pending'
+      );
+      CREATE INDEX IF NOT EXISTS shopping_lists_visible_order
+        ON shopping_lists (deleted_at, created_at, id);
+      ALTER TABLE shopping_items ADD COLUMN list_id TEXT;
+      CREATE INDEX IF NOT EXISTS shopping_items_list_order
+        ON shopping_items (list_id, deleted_at, bought_at, created_at);
+      PRAGMA user_version = 5;
+    `);
+  }
+}
+
+export async function getShoppingLists(db: SQLiteDatabase): Promise<ShoppingList[]> {
+  const rows = await db.getAllAsync<ShoppingListRow>(`
+    SELECT
+      id,
+      name,
+      color,
+      created_at AS createdAt,
+      updated_at AS updatedAt
+    FROM shopping_lists
+    WHERE deleted_at IS NULL
+    ORDER BY created_at ASC, id ASC
+  `);
+
+  return rows.map((row) => ({
+    ...row,
+    color: normalizeShoppingListColor(row.color),
+  }));
+}
+
+export async function getSyncableShoppingLists(
+  db: SQLiteDatabase,
+): Promise<SyncableShoppingList[]> {
+  const rows = await db.getAllAsync<SyncableShoppingListRow>(`
+    SELECT
+      id,
+      name,
+      color,
+      created_at AS createdAt,
+      updated_at AS updatedAt,
+      deleted_at AS deletedAt,
+      sync_state AS syncState
+    FROM shopping_lists
+    ORDER BY id
+  `);
+
+  return rows.map((row) => ({
+    ...row,
+    color: normalizeShoppingListColor(row.color),
+  }));
+}
+
+function normalizeShoppingListInput(input: ShoppingListInput): {
+  name: string;
+  color: string;
+} {
+  const name = input.name.trim().slice(0, MAX_SHOPPING_LIST_NAME_LENGTH).trim();
+  if (!name) {
+    throw new Error('Shopping list name cannot be empty.');
+  }
+
+  return {
+    name,
+    color: normalizeShoppingListColor(input.color),
+  };
+}
+
+export async function createShoppingList(
+  db: SQLiteDatabase,
+  input: ShoppingListInput,
+): Promise<ShoppingList> {
+  const { name, color } = normalizeShoppingListInput(input);
+  const id = Crypto.randomUUID();
+  const now = new Date().toISOString();
+
+  await db.runAsync(
+    `INSERT INTO shopping_lists (id, name, color, created_at, updated_at, deleted_at, sync_state)
+     VALUES (?, ?, ?, ?, ?, NULL, 'pending')`,
+    id,
+    name,
+    color,
+    now,
+    now,
+  );
+
+  return {
+    id,
+    name,
+    color,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export async function updateShoppingList(
+  db: SQLiteDatabase,
+  listId: string,
+  input: ShoppingListInput,
+): Promise<ShoppingList> {
+  const { name, color } = normalizeShoppingListInput(input);
+  const now = new Date().toISOString();
+
+  if (listId === DEFAULT_SHOPPING_LIST_ID) {
+    const existing = await db.getFirstAsync<ShoppingListRow>(
+      `SELECT
+         id,
+         name,
+         color,
+         created_at AS createdAt,
+         updated_at AS updatedAt
+       FROM shopping_lists
+       WHERE id = ?`,
+      DEFAULT_SHOPPING_LIST_ID,
+    );
+
+    await db.runAsync(
+      `INSERT INTO shopping_lists (id, name, color, created_at, updated_at, deleted_at, sync_state)
+       VALUES (?, ?, ?, ?, ?, NULL, 'pending')
+       ON CONFLICT(id) DO UPDATE SET
+         name = excluded.name,
+         color = excluded.color,
+         updated_at = excluded.updated_at,
+         deleted_at = NULL,
+         sync_state = 'pending'`,
+      DEFAULT_SHOPPING_LIST_ID,
+      name,
+      color,
+      now,
+      now,
+    );
+
+    return {
+      id: DEFAULT_SHOPPING_LIST_ID,
+      name,
+      color,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    };
+  }
+
+  const existing = await db.getFirstAsync<ShoppingListRow>(
+    `SELECT
+       id,
+       name,
+       color,
+       created_at AS createdAt,
+       updated_at AS updatedAt
+     FROM shopping_lists
+     WHERE id = ? AND deleted_at IS NULL`,
+    listId,
+  );
+  if (!existing) {
+    throw new Error('Shopping list not found.');
+  }
+
+  await db.runAsync(
+    `UPDATE shopping_lists
+     SET name = ?, color = ?, updated_at = ?, sync_state = 'pending'
+     WHERE id = ? AND deleted_at IS NULL`,
+    name,
+    color,
+    now,
+    listId,
+  );
+
+  return {
+    id: listId,
+    name,
+    color,
+    createdAt: existing.createdAt,
+    updatedAt: now,
+  };
+}
+
+export async function removeShoppingList(db: SQLiteDatabase, listId: string): Promise<void> {
+  if (listId === DEFAULT_SHOPPING_LIST_ID) {
+    throw new Error('The main shopping list cannot be deleted.');
+  }
+
+  await runSerializedTransaction(db, async () => {
+    const now = new Date().toISOString();
+    await db.runAsync(
+      `UPDATE shopping_lists
+       SET deleted_at = ?, updated_at = ?, sync_state = 'pending'
+       WHERE id = ? AND deleted_at IS NULL`,
+      now,
+      now,
+      listId,
+    );
+    await db.runAsync(
+      `UPDATE shopping_items
+       SET deleted_at = ?, updated_at = ?, sync_state = 'pending'
+       WHERE list_id = ? AND deleted_at IS NULL`,
+      now,
+      now,
+      listId,
+    );
+  });
+}
+
+function sameSharedShoppingList(first: SharedShoppingList, second: SharedShoppingList) {
+  return (
+    first.id === second.id &&
+    first.name === second.name &&
+    first.color === second.color &&
+    first.createdAt === second.createdAt &&
+    first.updatedAt === second.updatedAt &&
+    first.deletedAt === second.deletedAt
+  );
+}
+
+async function applyShoppingListsInTransaction(
+  db: SQLiteDatabase,
+  snapshot: SyncableShoppingList[],
+  lists: SharedShoppingList[],
+): Promise<number> {
+  const snapshotById = new Map(snapshot.map((list) => [list.id, list]));
+  const currentLists = await getSyncableShoppingLists(db);
+  const currentById = new Map(currentLists.map((list) => [list.id, list]));
+  let writes = 0;
+
+  for (const list of lists) {
+    const normalizedList: SharedShoppingList = {
+      ...list,
+      color: normalizeShoppingListColor(list.color),
+      deletedAt: list.id === DEFAULT_SHOPPING_LIST_ID ? null : list.deletedAt,
+    };
+
+    const current = currentById.get(normalizedList.id);
+    const previous = snapshotById.get(normalizedList.id);
+    if (current && (!previous || !sameSharedShoppingList(current, previous))) {
+      continue;
+    }
+
+    if (current && sameSharedShoppingList(current, normalizedList)) {
+      if (current.syncState === 'synced') {
+        continue;
+      }
+      await db.runAsync(
+        "UPDATE shopping_lists SET sync_state = 'synced' WHERE id = ?",
+        normalizedList.id,
+      );
+      writes += 1;
+      continue;
+    }
+
+    await db.runAsync(
+      `INSERT INTO shopping_lists (
+         id, name, color, created_at, updated_at, deleted_at, sync_state
+       )
+       VALUES (?, ?, ?, ?, ?, ?, 'synced')
+       ON CONFLICT(id) DO UPDATE SET
+         name = excluded.name,
+         color = excluded.color,
+         created_at = excluded.created_at,
+         updated_at = excluded.updated_at,
+         deleted_at = excluded.deleted_at,
+         sync_state = 'synced'`,
+      normalizedList.id,
+      normalizedList.name,
+      normalizedList.color,
+      normalizedList.createdAt,
+      normalizedList.updatedAt,
+      normalizedList.deletedAt,
+    );
+    writes += 1;
+  }
+
+  return writes;
 }
 
 export async function getShoppingItems(db: SQLiteDatabase): Promise<ShoppingItem[]> {
@@ -295,6 +618,7 @@ export async function getShoppingItems(db: SQLiteDatabase): Promise<ShoppingItem
     SELECT
       id,
       name,
+      list_id AS listId,
       created_by AS createdBy,
       created_at AS createdAt,
       updated_at AS updatedAt,
@@ -306,6 +630,7 @@ export async function getShoppingItems(db: SQLiteDatabase): Promise<ShoppingItem
 
   return rows.map((row) => ({
     ...row,
+    listId: toStorageListId(row.listId),
     createdBy: row.createdBy ?? null,
   }));
 }
@@ -317,6 +642,7 @@ export async function getSyncableShoppingItems(
     SELECT
       id,
       name,
+      list_id AS listId,
       created_by AS createdBy,
       created_at AS createdAt,
       updated_at AS updatedAt,
@@ -329,6 +655,7 @@ export async function getSyncableShoppingItems(
 
   return rows.map((row) => ({
     ...row,
+    listId: toStorageListId(row.listId),
     createdBy: row.createdBy ?? null,
   }));
 }
@@ -340,6 +667,7 @@ function sameSharedShoppingItem(
   return (
     first.id === second.id &&
     first.name === second.name &&
+    first.listId === second.listId &&
     first.createdBy === second.createdBy &&
     first.createdAt === second.createdAt &&
     first.updatedAt === second.updatedAt &&
@@ -363,6 +691,7 @@ async function runSerializedTransaction(
 }
 
 export interface SyncLocalSnapshot {
+  shoppingLists: SyncableShoppingList[];
   items: SyncableShoppingItem[];
   tasks: SyncableTaskItem[];
   expenses: SyncableExpenseItem[];
@@ -371,6 +700,7 @@ export interface SyncLocalSnapshot {
 }
 
 export interface SharedSyncPayload {
+  shoppingLists: SharedShoppingList[];
   items: SharedShoppingItem[];
   tasks: SharedTaskItem[];
   expenses: SharedExpenseItem[];
@@ -387,6 +717,8 @@ export interface ApplySyncedSnapshotResult {
 export async function hasPendingLocalChanges(db: SQLiteDatabase): Promise<boolean> {
   const row = await db.getFirstAsync<{ hasPending: number }>(`
     SELECT EXISTS (
+      SELECT 1 FROM shopping_lists WHERE sync_state = 'pending'
+      UNION ALL
       SELECT 1 FROM shopping_items WHERE sync_state = 'pending'
       UNION ALL
       SELECT 1 FROM tasks WHERE sync_state = 'pending'
@@ -402,14 +734,16 @@ export async function hasPendingLocalChanges(db: SQLiteDatabase): Promise<boolea
 }
 
 export async function getSyncLocalSnapshot(db: SQLiteDatabase): Promise<SyncLocalSnapshot> {
-  const [items, tasks, expenses, expenseCategories, monthlyBudgets] = await Promise.all([
-    getSyncableShoppingItems(db),
-    getSyncableTasks(db),
-    getSyncableExpenses(db),
-    getSyncableExpenseCategories(db),
-    getSyncableMonthlyBudgets(db),
-  ]);
-  return { items, tasks, expenses, expenseCategories, monthlyBudgets };
+  const [shoppingLists, items, tasks, expenses, expenseCategories, monthlyBudgets] =
+    await Promise.all([
+      getSyncableShoppingLists(db),
+      getSyncableShoppingItems(db),
+      getSyncableTasks(db),
+      getSyncableExpenses(db),
+      getSyncableExpenseCategories(db),
+      getSyncableMonthlyBudgets(db),
+    ]);
+  return { shoppingLists, items, tasks, expenses, expenseCategories, monthlyBudgets };
 }
 
 async function applyShoppingItemsInTransaction(
@@ -443,11 +777,12 @@ async function applyShoppingItemsInTransaction(
 
     await db.runAsync(
       `INSERT INTO shopping_items (
-         id, name, created_by, created_at, updated_at, bought_at, deleted_at, sync_state
+         id, name, list_id, created_by, created_at, updated_at, bought_at, deleted_at, sync_state
        )
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'synced')
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'synced')
        ON CONFLICT(id) DO UPDATE SET
          name = excluded.name,
+         list_id = excluded.list_id,
          created_by = excluded.created_by,
          created_at = excluded.created_at,
          updated_at = excluded.updated_at,
@@ -456,6 +791,7 @@ async function applyShoppingItemsInTransaction(
          sync_state = 'synced'`,
       item.id,
       item.name,
+      toStorageListId(item.listId),
       item.createdBy,
       item.createdAt,
       item.updatedAt,
@@ -483,7 +819,11 @@ export async function applySyncedShoppingItems(
   return (pending?.count ?? 0) > 0;
 }
 
-export async function addShoppingItem(db: SQLiteDatabase, itemName: string) {
+export async function addShoppingItem(
+  db: SQLiteDatabase,
+  itemName: string,
+  listId?: string | null,
+) {
   const name = itemName.trim();
   if (!name) {
     throw new Error('Shopping item name cannot be empty.');
@@ -491,13 +831,30 @@ export async function addShoppingItem(db: SQLiteDatabase, itemName: string) {
 
   const [createdBy, now] = [await getCurrentAuthorName(db), new Date().toISOString()];
   await db.runAsync(
-    `INSERT INTO shopping_items (id, name, created_by, created_at, updated_at, sync_state)
-     VALUES (?, ?, ?, ?, ?, 'pending')`,
+    `INSERT INTO shopping_items (id, name, list_id, created_by, created_at, updated_at, sync_state)
+     VALUES (?, ?, ?, ?, ?, ?, 'pending')`,
     Crypto.randomUUID(),
     name,
+    toStorageListId(listId),
     createdBy,
     now,
     now,
+  );
+}
+
+export async function moveShoppingItemToList(
+  db: SQLiteDatabase,
+  itemId: string,
+  targetListId: string | null,
+) {
+  const now = new Date().toISOString();
+  await db.runAsync(
+    `UPDATE shopping_items
+     SET list_id = ?, updated_at = ?, sync_state = 'pending'
+     WHERE id = ? AND deleted_at IS NULL`,
+    toStorageListId(targetListId),
+    now,
+    itemId,
   );
 }
 
@@ -579,6 +936,22 @@ export async function saveDriveConnection(db: SQLiteDatabase, connection: DriveC
 
 export async function deleteDriveConnection(db: SQLiteDatabase) {
   await db.runAsync('DELETE FROM app_settings WHERE key = ?', 'drive_connection');
+}
+
+export const SELECTED_SHOPPING_LIST_SETTING_KEY = 'selected_shopping_list_id';
+
+export async function getSelectedShoppingListId(db: SQLiteDatabase): Promise<string> {
+  const setting = await getSetting(db, SELECTED_SHOPPING_LIST_SETTING_KEY);
+  const trimmed = setting?.value.trim();
+  return trimmed || DEFAULT_SHOPPING_LIST_ID;
+}
+
+export async function saveSelectedShoppingListId(
+  db: SQLiteDatabase,
+  listId: string,
+): Promise<void> {
+  const trimmed = listId.trim() || DEFAULT_SHOPPING_LIST_ID;
+  await setSetting(db, SELECTED_SHOPPING_LIST_SETTING_KEY, trimmed);
 }
 
 export const PROFILE_NAME_SETTING_KEY = 'profile_name';
@@ -2033,6 +2406,11 @@ export async function applySyncedSnapshot(
   let tasksChanged = false;
 
   await runSerializedTransaction(db, async () => {
+    writesExecuted += await applyShoppingListsInTransaction(
+      db,
+      snapshot.shoppingLists,
+      incoming.shoppingLists,
+    );
     writesExecuted += await applyShoppingItemsInTransaction(db, snapshot.items, incoming.items);
     const taskResult = await applyTasksInTransaction(db, snapshot.tasks, incoming.tasks);
     writesExecuted += taskResult.writes;
