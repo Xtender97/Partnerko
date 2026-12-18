@@ -58,12 +58,12 @@
 - [ ] Extend SQLite (next schema version) and backward-compatible Drive LWW sync (`schemaVersion: 1`) with `home_info_entries` supporting categories (*Utilities*, *Home & Access*, *Contacts*, *Dates & Vehicle*, *Other*), pinned favorites, search, multiple typed fields (`text`, `copyable`, `phone`, `date`, optional `sensitive` mask toggle), and optional `linkedTaskId`.
 - [ ] Build Home Info UI with category filters, search, pinned cards, one-tap Copy (`expo-clipboard` installed via `npx expo install`, with a safe runtime fallback until rebuilt), one-tap Call (`tel:`), per-field Mask/Reveal eye toggle (with a clear Drive-sync privacy note), and bilingual quick-start templates (*Wi-Fi*, *Interfon*, *EPS*, *Infostan*, *Upravnik*, *Majstor*, *Registracija auta*, *Veterinar*).
 - [ ] Add a direct **"Remind us"** toggle on entries with a date field to create, link, and update a synced recurring task (`linkedTaskId`) via the existing Tasks & exact-alarm reminder engine.
-- [ ] Run an EAS Android `1.3.0` build (`expo-clipboard` installed and `app.json` bumped to `1.3.0`), then verify Home Info CRUD, templates, copy/call/mask actions, linked reminders, and two-phone sync.
+- [ ] Run an EAS Android/iOS `1.4.0` build (`expo-clipboard` and `expo-secure-store` installed, SDK 58 packages aligned, and `app.json` bumped to `1.4.0`), then verify Home Info CRUD, templates, copy/call/mask actions, linked reminders, and two-phone sync.
 
 ## Cleanup & backlog
 
-- [ ] Research and implement the supported iOS Google Picker authorization path without widening beyond the `drive.file` scope.
-- [ ] Remove unused Expo starter template files (`src/app/explore.tsx`, `src/components/web-badge.tsx`, `src/components/animated-icon*.tsx`).
+- [ ] Research and implement the supported iOS Google Picker authorization path without widening beyond the `drive.file` scope. (Implemented in code and unit-tested using Google's OAuth `trigger_onepick` + PKCE + `ASWebAuthenticationSession` + Keychain flow; pending EAS iOS build and two-phone device verification.)
+- [x] Remove unused Expo starter template files (`src/app/explore.tsx`, `src/components/web-badge.tsx`, `src/components/animated-icon*.tsx`).
 
 ## References
 
