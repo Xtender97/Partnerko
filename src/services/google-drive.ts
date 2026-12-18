@@ -2,7 +2,16 @@ import * as Crypto from 'expo-crypto';
 import { Platform } from 'react-native';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+import {
+  clearIosDriveRefreshToken,
+  getIosDriveRefreshToken,
+  getIosGoogleClientId,
+  pickSharedFileOnIos,
+  refreshIosDriveAccessTokenForAccount,
+  saveIosDriveRefreshToken,
+} from '@/services/ios-drive-picker';
 import { reconcileTaskReminders } from '@/services/notifications';
+import { refreshIosDriveAccessToken } from '@/utils/ios-drive-picker';
 import {
   clearCachedDriveAccessToken,
   DRIVE_API,
@@ -164,6 +173,62 @@ async function getSelectedGoogleAccountEmail(): Promise<string> {
   return accountEmail;
 }
 
+function createIosPickerDriveAccess(
+  accountEmail: string,
+  accessToken: string,
+  initialRefreshToken?: string,
+): DriveAccess {
+  let activeRefreshToken = initialRefreshToken;
+
+  return {
+    accountEmail,
+    accessToken,
+    refreshAccessToken: async () => {
+      clearCachedDriveAccessToken(accountEmail);
+      const fromKeychain = await refreshIosDriveAccessTokenForAccount(accountEmail);
+      let refreshedToken = fromKeychain;
+
+      if (!refreshedToken) {
+        if (!activeRefreshToken) {
+          throw new Error(
+            'Google Drive authorization expired. Reconnect Drive from Settings to resume syncing.',
+          );
+        }
+        const refreshed = await refreshIosDriveAccessToken({
+          iosClientId: getIosGoogleClientId(),
+          refreshToken: activeRefreshToken,
+        });
+        if (refreshed.refreshToken) {
+          activeRefreshToken = refreshed.refreshToken;
+        }
+        refreshedToken = refreshed.accessToken;
+      }
+
+      setCachedDriveAccessToken(accountEmail, refreshedToken);
+      return refreshedToken;
+    },
+  };
+}
+
+async function getIosPickerDriveAccessIfStored(accountEmail: string): Promise<DriveAccess | null> {
+  const hasIosPickerToken = Boolean(await getIosDriveRefreshToken(accountEmail));
+  if (!hasIosPickerToken) {
+    return null;
+  }
+
+  const cachedToken = getCachedDriveAccessToken(accountEmail);
+  if (cachedToken) {
+    return createIosPickerDriveAccess(accountEmail, cachedToken);
+  }
+
+  const accessToken = await refreshIosDriveAccessTokenForAccount(accountEmail);
+  if (!accessToken) {
+    throw new Error('Google Drive authorization expired. Reconnect Drive from Settings to resume syncing.');
+  }
+  setCachedDriveAccessToken(accountEmail, accessToken);
+  return createIosPickerDriveAccess(accountEmail, accessToken);
+}
+
 async function getDriveAccessForSync(connection: DriveConnection): Promise<DriveAccess> {
   if (Platform.OS === 'android') {
     const cachedToken = getCachedDriveAccessToken(connection.accountEmail);
@@ -175,6 +240,13 @@ async function getDriveAccessForSync(connection: DriveConnection): Promise<Drive
     const accessToken = await googleDrivePicker.getAccessToken(connection.accountEmail);
     setCachedDriveAccessToken(connection.accountEmail, accessToken);
     return createAndroidDriveAccess(connection.accountEmail, accessToken);
+  }
+
+  if (Platform.OS === 'ios') {
+    const iosPickerAccess = await getIosPickerDriveAccessIfStored(connection.accountEmail);
+    if (iosPickerAccess) {
+      return iosPickerAccess;
+    }
   }
 
   const googleSignin = await getGoogleSignin();
@@ -338,18 +410,32 @@ export async function joinSharedShoppingList(input: string): Promise<DriveConnec
 }
 
 export async function joinSharedShoppingListFromDrivePicker(): Promise<DriveConnection> {
-  if (Platform.OS !== 'android') {
-    throw new Error('Google Drive file selection is currently available on Android only.');
+  if (Platform.OS === 'android') {
+    resetDriveSyncCache();
+    const accountEmail = await getSelectedGoogleAccountEmail();
+    const googleDrivePicker = await getAndroidDrivePicker();
+    const selectedFile = await googleDrivePicker.pickSharedFile(accountEmail);
+    const pickerAccess = createAndroidDriveAccess(accountEmail, selectedFile.accessToken);
+    const file = await getSharedListFile(pickerAccess, selectedFile.fileId);
+    setCachedDriveAccessToken(accountEmail, pickerAccess.accessToken);
+    return toConnection(file, accountEmail);
   }
 
-  resetDriveSyncCache();
-  const accountEmail = await getSelectedGoogleAccountEmail();
-  const googleDrivePicker = await getAndroidDrivePicker();
-  const selectedFile = await googleDrivePicker.pickSharedFile(accountEmail);
-  const pickerAccess = createAndroidDriveAccess(accountEmail, selectedFile.accessToken);
-  const file = await getSharedListFile(pickerAccess, selectedFile.fileId);
-  setCachedDriveAccessToken(accountEmail, pickerAccess.accessToken);
-  return toConnection(file, accountEmail);
+  if (Platform.OS === 'ios') {
+    resetDriveSyncCache();
+    const picked = await pickSharedFileOnIos();
+    const pickerAccess = createIosPickerDriveAccess(
+      picked.accountEmail,
+      picked.accessToken,
+      picked.refreshToken,
+    );
+    const file = await getSharedListFile(pickerAccess, picked.fileId);
+    await saveIosDriveRefreshToken(picked.accountEmail, picked.refreshToken);
+    setCachedDriveAccessToken(picked.accountEmail, pickerAccess.accessToken);
+    return toConnection(file, picked.accountEmail);
+  }
+
+  throw new Error('Google Drive file selection is available on Android and iOS only.');
 }
 
 async function computeDigestHash(algorithm: HashAlgorithm, value: string): Promise<string | null> {
@@ -398,8 +484,16 @@ function validateEmail(email: string) {
   return normalized;
 }
 
-export async function shareSharedShoppingList(fileId: string, partnerEmail: string) {
-  const access = await getDriveAccess();
+export async function shareSharedShoppingList(
+  fileId: string,
+  partnerEmail: string,
+  accountEmail?: string,
+) {
+  const iosPickerAccess =
+    Platform.OS === 'ios' && accountEmail
+      ? await getIosPickerDriveAccessIfStored(accountEmail)
+      : null;
+  const access = iosPickerAccess ?? (await getDriveAccess());
   const email = validateEmail(partnerEmail);
   if (email.toLowerCase() === access.accountEmail.toLowerCase()) {
     throw new Error('Enter your partner’s Google account email, not your own.');
@@ -449,10 +543,13 @@ export async function shareSharedShoppingList(fileId: string, partnerEmail: stri
   );
 }
 
-export async function signOutFromGoogleDrive() {
+export async function signOutFromGoogleDrive(accountEmail?: string) {
   resetDriveSyncCache();
   if (Platform.OS === 'web') {
     return;
+  }
+  if (Platform.OS === 'ios' && accountEmail) {
+    await clearIosDriveRefreshToken(accountEmail, { revoke: true }).catch(() => {});
   }
   const { GoogleOneTapSignIn: googleSignin } = await import('react-native-nitro-google-signin');
   await googleSignin.signOut();

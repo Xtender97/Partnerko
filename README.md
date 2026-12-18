@@ -108,9 +108,9 @@ Google Sign-In uses Nitro Modules and Google's native Credential Manager/Sign-In
    ```
 
    If you later distribute through Google Play, also register the Play App Signing certificate's SHA-1.
-4. Rebuild the development APK after configuring the Android OAuth client. In Settings, create a shared Drive file and invite your partner by Google email. On Android, the invited partner can choose the invited Google account and select the shared file using **Choose from Google Drive**. The native Android Picker flow does not need a hosted page, web origin, Picker API key, or website redirect URI.
+4. Rebuild the development app after configuring the OAuth clients. In Settings, create a shared Drive file and invite your partner by Google email. On Android and iOS, the invited partner can choose the invited Google account and select the shared file using **Choose from Google Drive**. Android uses the native Play Services Picker authorization flow (`PICKER_OAUTH_TRIGGER`), while iOS uses Google's official mobile OAuth Picker flow (`trigger_onepick=true` with PKCE, `ASWebAuthenticationSession`, iOS Keychain refresh token storage, and the reversed `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID` URL scheme registered automatically by `app.config.js`) — strictly limited to the `drive.file` scope with no hosted page, Picker API key, or client secret needed.
 
-The OAuth IDs and signing certificate must match the installed app. Google Drive file access is limited to files the user selects for Partnerko. The Android Picker join and two-phone sync are verified. The equivalent iOS Picker authorization flow is deferred to a later cleanup and improvements phase; on iOS, pasting a Drive link works only if Partnerko already has access to that file.
+The OAuth IDs and signing certificate must match the installed app. Google Drive file access is limited to files the user selects for Partnerko. The Android Picker join and two-phone sync are verified; iOS Picker join is implemented and pending verification in an EAS iOS build.
 
 ## Project checks
 

@@ -57,6 +57,7 @@ export default function SettingsScreen() {
   const [profileNameMessage, setProfileNameMessage] = useState<string | null>(null);
   const [profileNameError, setProfileNameError] = useState<string | null>(null);
   const driveConfigured = isGoogleDriveConfigured();
+  const supportsDrivePicker = Platform.OS === 'android' || Platform.OS === 'ios';
 
   useEffect(() => {
     let active = true;
@@ -153,10 +154,9 @@ export default function SettingsScreen() {
 
   const joinSharedFile = () =>
     runDriveAction('join', async () => {
-      const connection =
-        Platform.OS === 'android'
-          ? await joinSharedShoppingListFromDrivePicker()
-          : await joinSharedShoppingList(sharedFileInput);
+      const connection = supportsDrivePicker
+        ? await joinSharedShoppingListFromDrivePicker()
+        : await joinSharedShoppingList(sharedFileInput);
       await saveDriveConnection(db, connection);
       notifyConnectionChanged(true);
       setDriveConnection(connection);
@@ -169,14 +169,18 @@ export default function SettingsScreen() {
       return;
     }
     return runDriveAction('share', async () => {
-      await shareSharedShoppingList(driveConnection.fileId, partnerEmail);
+      await shareSharedShoppingList(
+        driveConnection.fileId,
+        partnerEmail,
+        driveConnection.accountEmail,
+      );
       setDriveMessage(text.driveSharedMessage);
     });
   };
 
   const disconnectDrive = () =>
     runDriveAction('disconnect', async () => {
-      await signOutFromGoogleDrive();
+      await signOutFromGoogleDrive(driveConnection?.accountEmail);
       await deleteDriveConnection(db);
       notifyConnectionChanged(false);
       setDriveConnection(null);
@@ -321,11 +325,11 @@ export default function SettingsScreen() {
               <View style={styles.driveActionGroup}>
                 <Text style={[styles.actionTitle, { color: theme.text }]}>{text.driveJoinTitle}</Text>
                 <Text style={[styles.description, { color: theme.textSecondary }]}>
-                  {Platform.OS === 'android'
+                  {supportsDrivePicker
                     ? text.drivePickFileDescription
                     : text.driveJoinDescription}
                 </Text>
-                {Platform.OS === 'android' ? (
+                {supportsDrivePicker ? (
                   <DriveButton
                     label={text.drivePickFileButton}
                     loading={driveAction === 'join'}
