@@ -267,3 +267,40 @@ test('handleConnectionChanged(false) resets state to disconnected and cancels pe
   assert.equal(runCount, 0);
   coordinator.dispose();
 });
+
+test('foreground trigger bypasses focus cooldown when connected and sets disconnected when not', async () => {
+  const clock = createFakeClock();
+  let runCount = 0;
+  let connected = true;
+
+  const coordinator = new SyncCoordinator({
+    hasDriveConnection: async () => connected,
+    hasPendingChanges: async () => false,
+    getLocalDevice: async () => ({ deviceId: 'dev-1', pushToken: null, language: 'sr' }),
+    runSync: async () => {
+      runCount += 1;
+      return createOkResult();
+    },
+    notifyPartner: () => {},
+    now: clock.now,
+    setTimeoutFn: clock.setTimeoutFn,
+    clearTimeoutFn: clock.clearTimeoutFn,
+    focusCooldownMs: 15_000,
+  });
+
+  await coordinator.requestSync('focus');
+  assert.equal(runCount, 1);
+
+  // Immediately within focusCooldownMs, 'foreground' must still run.
+  await clock.advanceBy(2_000);
+  await coordinator.requestSync('foreground');
+  assert.equal(runCount, 2);
+
+  // When disconnected, 'foreground' must not call runSync and should report disconnected.
+  connected = false;
+  coordinator.enqueueNotifyEvents([{ type: 'added', itemName: 'Hleb' }]);
+  await coordinator.requestSync('foreground');
+  assert.equal(runCount, 2);
+  assert.equal(coordinator.getState().status, 'disconnected');
+  coordinator.dispose();
+});

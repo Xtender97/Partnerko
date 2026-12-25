@@ -6,7 +6,7 @@ import type {
 } from '@/services/sync-engine';
 
 export type SyncStatus = 'checking' | 'disconnected' | 'syncing' | 'synced' | 'error';
-export type SyncTriggerReason = 'focus' | 'edit' | 'manual' | 'push';
+export type SyncTriggerReason = 'focus' | 'foreground' | 'edit' | 'manual' | 'push';
 
 export interface SyncCoordinatorState {
   status: SyncStatus;
@@ -133,8 +133,8 @@ export class SyncCoordinator {
       return;
     }
 
-    // reason === 'focus'
-    if (this.running) {
+    // reason === 'focus' | 'foreground'
+    if (reason === 'focus' && this.running) {
       if (requestPermission) {
         this.pendingRequestPermission = true;
       }
@@ -165,18 +165,20 @@ export class SyncCoordinator {
       return;
     }
 
-    const withinCooldown =
-      this.debounceTimer === null &&
-      this.state.status === 'synced' &&
-      this.state.lastSyncedAt !== null &&
-      this.now() - this.state.lastSyncedAt < this.focusCooldownMs;
+    if (reason === 'focus') {
+      const withinCooldown =
+        this.debounceTimer === null &&
+        this.state.status === 'synced' &&
+        this.state.lastSyncedAt !== null &&
+        this.now() - this.state.lastSyncedAt < this.focusCooldownMs;
 
-    if (
-      withinCooldown &&
-      this.pendingNotifyEvents.length === 0 &&
-      !(await this.deps.hasPendingChanges().catch(() => true))
-    ) {
-      return;
+      if (
+        withinCooldown &&
+        this.pendingNotifyEvents.length === 0 &&
+        !(await this.deps.hasPendingChanges().catch(() => true))
+      ) {
+        return;
+      }
     }
 
     this.cancelDebounceTimer();

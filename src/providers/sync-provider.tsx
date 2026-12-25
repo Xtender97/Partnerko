@@ -55,6 +55,7 @@ interface SyncContextValue {
 }
 
 const GOOGLE_TASKS_FOCUS_COOLDOWN_MS = 15_000;
+const FOREGROUND_DEDUPE_MS = 1_000;
 
 const SyncContext = createContext<SyncContextValue | null>(null);
 
@@ -94,6 +95,8 @@ export function SyncProvider({ children }: PropsWithChildren) {
   const { language, text } = useAppPreferences();
   const hasAutoRequestedNotifications = useRef(false);
   const lastGoogleTasksCheckAtRef = useRef<number | null>(null);
+  const appStateRef = useRef<string | null | undefined>(AppState.currentState);
+  const lastForegroundSyncAtRef = useRef<number>(0);
   const [googleTasksError, setGoogleTasksError] = useState<string | null>(null);
 
   const [{ coordinator, updateContext }] = useState(() =>
@@ -115,7 +118,7 @@ export function SyncProvider({ children }: PropsWithChildren) {
   }, [coordinator]);
 
   const runGoogleTasksImportSafely = useCallback(
-    async (reason: 'focus' | 'manual'): Promise<GoogleTasksImportResult | null> => {
+    async (reason: 'focus' | 'foreground' | 'manual'): Promise<GoogleTasksImportResult | null> => {
       if (Platform.OS === 'web') {
         return null;
       }
@@ -193,16 +196,21 @@ export function SyncProvider({ children }: PropsWithChildren) {
       handleNotificationResponse,
     );
     const appStateSub = AppState.addEventListener('change', (nextState) => {
+      const prevState = appStateRef.current;
+      appStateRef.current = nextState;
+
       if (nextState === 'background' || nextState === 'inactive') {
         void coordinator.flushPendingSync();
-      } else if (nextState === 'active') {
+      } else if (nextState === 'active' && prevState !== 'active') {
         invalidatePushRegistrationCacheIfUnready();
         reconcileLocalTaskReminders();
-        void runGoogleTasksImportSafely('focus').then((res) => {
-          if (res && res.importedCount > 0) {
-            void coordinator.requestSync('edit');
-          }
-        });
+        const now = Date.now();
+        if (now - lastForegroundSyncAtRef.current >= FOREGROUND_DEDUPE_MS) {
+          lastForegroundSyncAtRef.current = now;
+          void runGoogleTasksImportSafely('foreground').finally(() => {
+            void coordinator.requestSync('foreground');
+          });
+        }
       }
     });
 
