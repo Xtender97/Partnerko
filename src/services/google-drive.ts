@@ -60,6 +60,14 @@ export function isGoogleDriveConfigured() {
   return Platform.OS !== 'ios' || Boolean(process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID);
 }
 
+export async function getConfiguredGoogleSignin() {
+  return getGoogleSignin();
+}
+
+export function isGoogleSignInConfigured() {
+  return isGoogleDriveConfigured();
+}
+
 async function getGoogleSignin() {
   if (Platform.OS === 'web') {
     throw new Error('Google Drive sign-in is available in the mobile app development build.');

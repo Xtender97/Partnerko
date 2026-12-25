@@ -83,6 +83,13 @@ export class SyncCoordinator {
     this.pendingNotifyEvents.push(...events);
   }
 
+  bumpSyncVersion(): void {
+    this.setState({
+      ...this.state,
+      syncVersion: this.state.syncVersion + 1,
+    });
+  }
+
   handleConnectionChanged(connected: boolean): void {
     this.cancelDebounceTimer();
     this.pendingResync = false;

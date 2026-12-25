@@ -309,6 +309,35 @@ export interface Translation {
   moveItemAccessibility: string;
   moveItemTitle: string;
   addLabelToList: string;
+  googleTasksTitle: string;
+  googleTasksSubtitle: string;
+  googleTasksConnectedStatus: string;
+  googleTasksDisconnectedStatus: string;
+  googleTasksVoiceTip: string;
+  googleTasksConnectButton: string;
+  googleTasksReconnectButton: string;
+  googleTasksDisconnectButton: string;
+  googleTasksImportNowButton: string;
+  googleTasksFilterModeLabel: string;
+  googleTasksFilterPrefix: string;
+  googleTasksFilterAll: string;
+  googleTasksPrefixLabel: string;
+  googleTasksPrefixPlaceholder: string;
+  googleTasksPrefixExample: string;
+  googleTasksPrefixEmptyError: string;
+  googleTasksTargetListLabel: string;
+  googleTasksSplitTitle: string;
+  googleTasksSplitSubtitle: string;
+  googleTasksImportedMessage: string;
+  googleTasksNoNewItemsMessage: string;
+  googleTasksNoOpenTasksMessage: string;
+  googleTasksNoMatchDiagnosticMessage: string;
+  googleTasksAlreadyOnListMessage: string;
+  googleTasksDisconnectedMessage: string;
+  googleTasksLastCheckedLabel: string;
+  googleTasksAutoImportNote: string;
+  googleTasksActionError: string;
+  googleTasksCompleteWarning: string;
 }
 
 export const translations: Record<Language, Translation> = {
@@ -655,6 +684,41 @@ export const translations: Record<Language, Translation> = {
     moveItemAccessibility: 'Premesti u drugu listu',
     moveItemTitle: 'Premesti u listu',
     addLabelToList: 'Dodaj u',
+    googleTasksTitle: 'Glasovni unos (Google Tasks)',
+    googleTasksSubtitle:
+      'Reci „Hey Google“ da dodaš stavku u Google Tasks i Partnerko će je automatski uvesti na listu za kupovinu.',
+    googleTasksConnectedStatus: 'Povezano za automatski uvoz',
+    googleTasksDisconnectedStatus: 'Nije povezano',
+    googleTasksVoiceTip:
+      'Savet: reci „Hey Google, add Partnerko milk and eggs to my tasks“ ili na srpskom sa prefiksom „Kupiti“.',
+    googleTasksConnectButton: 'Poveži Google Tasks',
+    googleTasksReconnectButton: 'Poveži ponovo',
+    googleTasksDisconnectButton: 'Prekini vezu',
+    googleTasksImportNowButton: 'Uvezi sada',
+    googleTasksFilterModeLabel: 'Šta da uvozim iz „My Tasks“?',
+    googleTasksFilterPrefix: 'Samo sa prefiksom',
+    googleTasksFilterAll: 'Sve zadatke',
+    googleTasksPrefixLabel: 'Ključne reči (odvojene zarezom)',
+    googleTasksPrefixPlaceholder: 'Npr. Partnerko, kupiti, buy',
+    googleTasksPrefixExample: 'Primer: reci „{prefix} mleko i hleb“.',
+    googleTasksPrefixEmptyError: 'Unesi bar jednu ključnu reč ili prebaci na „Sve zadatke“.',
+    googleTasksTargetListLabel: 'Lista za uvoz',
+    googleTasksSplitTitle: 'Razdvoji više stavki',
+    googleTasksSplitSubtitle: 'Npr. „mleko, hleb i jaja“ postaju 3 odvojene stavke.',
+    googleTasksImportedMessage: 'Uvezeno stavki: {count}.',
+    googleTasksNoNewItemsMessage: 'Nema novih stavki za uvoz iz Google Tasks.',
+    googleTasksNoOpenTasksMessage: 'Nema otvorenih zadataka u Google Tasks za {email}.',
+    googleTasksNoMatchDiagnosticMessage:
+      'Provereno otvorenih zadataka: {count}, nijedan ne odgovara ključnim rečima (npr. „{sample}“).',
+    googleTasksAlreadyOnListMessage:
+      'Prepoznate stavke su već na listi za kupovinu (preskočeno: {count}) i označene su kao završene u Google Tasks.',
+    googleTasksDisconnectedMessage: 'Uvoz iz Google Tasks je isključen.',
+    googleTasksLastCheckedLabel: 'Poslednja provera:',
+    googleTasksAutoImportNote:
+      'Uvezene stavke se označavaju kao završene u Google Tasks (ne brišu se). Uvoz radi automatski kada otvoriš ili sinhronizuješ Partnerko.',
+    googleTasksActionError: 'Google Tasks uvoz nije uspeo:',
+    googleTasksCompleteWarning:
+      'Stavke su uvezene, ali neke nisu mogle da se označe kao završene u Google Tasks. Pokušaćemo ponovo pri sledećem uvozu.',
   },
   en: {
     navShopping: 'Lists',
@@ -997,5 +1061,40 @@ export const translations: Record<Language, Translation> = {
     moveItemAccessibility: 'Move to another list',
     moveItemTitle: 'Move to list',
     addLabelToList: 'Add to',
+    googleTasksTitle: 'Voice import (Google Tasks)',
+    googleTasksSubtitle:
+      'Say “Hey Google” to add an item to Google Tasks and Partnerko will automatically import it into your shopping list.',
+    googleTasksConnectedStatus: 'Connected for auto-import',
+    googleTasksDisconnectedStatus: 'Not connected',
+    googleTasksVoiceTip:
+      'Tip: say “Hey Google, add Partnerko milk and eggs to my tasks” — Gemini drops it in My Tasks and Partnerko imports it.',
+    googleTasksConnectButton: 'Connect Google Tasks',
+    googleTasksReconnectButton: 'Reconnect Google Tasks',
+    googleTasksDisconnectButton: 'Disconnect',
+    googleTasksImportNowButton: 'Import now',
+    googleTasksFilterModeLabel: 'Which tasks from “My Tasks” should import?',
+    googleTasksFilterPrefix: 'Keyword prefix',
+    googleTasksFilterAll: 'All tasks',
+    googleTasksPrefixLabel: 'Trigger keywords (comma-separated)',
+    googleTasksPrefixPlaceholder: 'e.g. Partnerko, kupiti, buy',
+    googleTasksPrefixExample: 'Example: say “{prefix} milk and eggs”.',
+    googleTasksPrefixEmptyError: 'Enter at least one keyword or switch to “All tasks”.',
+    googleTasksTargetListLabel: 'Import into list',
+    googleTasksSplitTitle: 'Split multi-item phrases',
+    googleTasksSplitSubtitle: 'e.g. “milk, bread and eggs” becomes 3 separate items.',
+    googleTasksImportedMessage: 'Imported {count} item(s).',
+    googleTasksNoNewItemsMessage: 'No new items to import from Google Tasks.',
+    googleTasksNoOpenTasksMessage: 'No open tasks found in Google Tasks for {email}.',
+    googleTasksNoMatchDiagnosticMessage:
+      'Checked {count} open task(s), none matched your keywords (e.g. "{sample}").',
+    googleTasksAlreadyOnListMessage:
+      'Matched items are already on your shopping list ({count} skipped) and marked completed in Google Tasks.',
+    googleTasksDisconnectedMessage: 'Google Tasks voice import is turned off.',
+    googleTasksLastCheckedLabel: 'Last checked:',
+    googleTasksAutoImportNote:
+      'Imported tasks are marked completed in Google Tasks (never deleted). Import runs automatically when you open or sync Partnerko.',
+    googleTasksActionError: 'Google Tasks import failed:',
+    googleTasksCompleteWarning:
+      'Items were imported, but some tasks could not be marked completed in Google Tasks. Partnerko will retry next time.',
   },
 } as const;

@@ -60,6 +60,14 @@
 - [ ] Add a direct **"Remind us"** toggle on entries with a date field to create, link, and update a synced recurring task (`linkedTaskId`) via the existing Tasks & exact-alarm reminder engine.
 - [ ] Run an EAS Android/iOS `1.4.0` build (`expo-clipboard` and `expo-secure-store` installed, SDK 58 packages aligned, and `app.json` bumped to `1.4.0`), then verify Home Info CRUD, templates, copy/call/mask actions, linked reminders, and two-phone sync.
 
+## Gemini / Google Tasks voice import bridge
+
+- [x] Implement opt-in Google Tasks voice import bridge (`src/utils/google-tasks-import.ts`, `src/services/google-tasks-engine.ts`, `src/services/google-tasks.ts`) using incremental `https://www.googleapis.com/auth/tasks` scope without widening `drive.file`.
+- [x] Support bilingual prefix matching (English, Serbian Latin diacritics, Serbian Cyrillic, and trailing list phrasing) or importing all open tasks from "My Tasks", configurable target shopping list, multi-item splitting (commas, semicolons, newlines, `"and"` / `"i"` / `"и"`), idempotent import tracking, and marking imported tasks completed via `PATCH`.
+- [x] Add Settings card (`src/components/google-tasks-card.tsx`), bilingual translations (`sr`/`en`), and `SyncProvider` auto-import on focus, app resume, and manual sync without blocking Drive sync.
+- [x] Add unit tests (`tests/google-tasks-import.test.ts`) covering normalization, prefix extraction, multi-item splitting, deduplication, idempotent retries, list fallback, and API error handling.
+- [x] Enable Google Tasks API in Google Cloud Console, publish OTA update (`eas update`), connect Google Tasks in Settings, and verify *"Hey Google, add Partnerko milk and eggs to my tasks"* end-to-end on device.
+
 ## Cleanup & backlog
 
 - [ ] Research and implement the supported iOS Google Picker authorization path without widening beyond the `drive.file` scope. (Implemented in code and unit-tested using Google's OAuth `trigger_onepick` + PKCE + `ASWebAuthenticationSession` + Keychain flow; pending EAS iOS build and two-phone device verification.)

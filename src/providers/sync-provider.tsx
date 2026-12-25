@@ -17,6 +17,10 @@ import type { Language } from '@/constants/translations';
 import { useAppPreferences } from '@/providers/app-preferences-provider';
 import { syncShoppingList } from '@/services/google-drive';
 import {
+  importGoogleTasksIntoShoppingList,
+  type GoogleTasksImportResult,
+} from '@/services/google-tasks';
+import {
   invalidatePushRegistrationCacheIfUnready,
   notifyPartnerDevices,
   reconcileTaskReminders,
@@ -41,12 +45,16 @@ interface SyncContextValue {
   syncStatus: SyncStatus;
   syncError: string | null;
   syncVersion: number;
+  googleTasksError: string | null;
   triggerFocusSync: (options?: { requestNotificationPermission?: boolean }) => Promise<void>;
   triggerEditSync: () => Promise<void>;
   triggerManualSync: () => Promise<void>;
+  triggerGoogleTasksImport: () => Promise<GoogleTasksImportResult | null>;
   enqueueNotifyEvents: (events: PartnerActivityEvent[]) => void;
   notifyConnectionChanged: (connected: boolean) => void;
 }
+
+const GOOGLE_TASKS_FOCUS_COOLDOWN_MS = 15_000;
 
 const SyncContext = createContext<SyncContextValue | null>(null);
 
@@ -83,8 +91,10 @@ function createSyncCoordinatorInstance(initialDb: SQLiteDatabase, initialLanguag
 
 export function SyncProvider({ children }: PropsWithChildren) {
   const db = useSQLiteContext();
-  const { language } = useAppPreferences();
+  const { language, text } = useAppPreferences();
   const hasAutoRequestedNotifications = useRef(false);
+  const lastGoogleTasksCheckAtRef = useRef<number | null>(null);
+  const [googleTasksError, setGoogleTasksError] = useState<string | null>(null);
 
   const [{ coordinator, updateContext }] = useState(() =>
     createSyncCoordinatorInstance(db, language),
@@ -103,6 +113,39 @@ export function SyncProvider({ children }: PropsWithChildren) {
       coordinator.dispose();
     };
   }, [coordinator]);
+
+  const runGoogleTasksImportSafely = useCallback(
+    async (reason: 'focus' | 'manual'): Promise<GoogleTasksImportResult | null> => {
+      if (Platform.OS === 'web') {
+        return null;
+      }
+
+      if (reason === 'focus' && lastGoogleTasksCheckAtRef.current !== null) {
+        if (Date.now() - lastGoogleTasksCheckAtRef.current < GOOGLE_TASKS_FOCUS_COOLDOWN_MS) {
+          return null;
+        }
+      }
+
+      lastGoogleTasksCheckAtRef.current = Date.now();
+      try {
+        const result = await importGoogleTasksIntoShoppingList(db, {
+          defaultListName: text.defaultShoppingListName,
+        });
+        setGoogleTasksError(null);
+        if (result && result.importedCount > 0) {
+          coordinator.enqueueNotifyEvents(result.notifyEvents);
+          coordinator.bumpSyncVersion();
+        }
+        return result;
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : 'Could not import tasks from Google Tasks.';
+        setGoogleTasksError(message);
+        return null;
+      }
+    },
+    [coordinator, db, text.defaultShoppingListName],
+  );
 
   useEffect(() => {
     if (Platform.OS === 'web') {
@@ -155,6 +198,11 @@ export function SyncProvider({ children }: PropsWithChildren) {
       } else if (nextState === 'active') {
         invalidatePushRegistrationCacheIfUnready();
         reconcileLocalTaskReminders();
+        void runGoogleTasksImportSafely('focus').then((res) => {
+          if (res && res.importedCount > 0) {
+            void coordinator.requestSync('edit');
+          }
+        });
       }
     });
 
@@ -163,22 +211,53 @@ export function SyncProvider({ children }: PropsWithChildren) {
       responseSub.remove();
       appStateSub.remove();
     };
-  }, [coordinator, db, language]);
+  }, [coordinator, db, language, runGoogleTasksImportSafely]);
 
   const triggerFocusSync = useCallback(
-    (options?: { requestNotificationPermission?: boolean }) => {
+    async (options?: { requestNotificationPermission?: boolean }) => {
       let requestNotificationPermission = false;
       if (options?.requestNotificationPermission && !hasAutoRequestedNotifications.current) {
         hasAutoRequestedNotifications.current = true;
         requestNotificationPermission = true;
       }
+      await runGoogleTasksImportSafely('focus');
       return coordinator.requestSync('focus', { requestNotificationPermission });
     },
-    [coordinator],
+    [coordinator, runGoogleTasksImportSafely],
   );
 
   const triggerEditSync = useCallback(() => coordinator.requestSync('edit'), [coordinator]);
-  const triggerManualSync = useCallback(() => coordinator.requestSync('manual'), [coordinator]);
+  const triggerManualSync = useCallback(async () => {
+    await runGoogleTasksImportSafely('manual');
+    return coordinator.requestSync('manual');
+  }, [coordinator, runGoogleTasksImportSafely]);
+  const triggerGoogleTasksImport = useCallback(async (): Promise<GoogleTasksImportResult | null> => {
+    if (Platform.OS === 'web') {
+      return null;
+    }
+
+    lastGoogleTasksCheckAtRef.current = Date.now();
+    try {
+      const result = await importGoogleTasksIntoShoppingList(db, {
+        defaultListName: text.defaultShoppingListName,
+      });
+      setGoogleTasksError(null);
+      if (result && result.importedCount > 0) {
+        coordinator.enqueueNotifyEvents(result.notifyEvents);
+        coordinator.bumpSyncVersion();
+        const connected = Boolean(await getDriveConnection(db).catch(() => null));
+        if (connected) {
+          void coordinator.requestSync('manual');
+        }
+      }
+      return result;
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Could not import tasks from Google Tasks.';
+      setGoogleTasksError(message);
+      throw error;
+    }
+  }, [coordinator, db, text.defaultShoppingListName]);
   const enqueueNotifyEvents = useCallback(
     (events: PartnerActivityEvent[]) => coordinator.enqueueNotifyEvents(events),
     [coordinator],
@@ -193,20 +272,24 @@ export function SyncProvider({ children }: PropsWithChildren) {
       syncStatus: state.status,
       syncError: state.error,
       syncVersion: state.syncVersion,
+      googleTasksError,
       triggerFocusSync,
       triggerEditSync,
       triggerManualSync,
+      triggerGoogleTasksImport,
       enqueueNotifyEvents,
       notifyConnectionChanged,
     }),
     [
       enqueueNotifyEvents,
+      googleTasksError,
       notifyConnectionChanged,
       state.error,
       state.status,
       state.syncVersion,
       triggerEditSync,
       triggerFocusSync,
+      triggerGoogleTasksImport,
       triggerManualSync,
     ],
   );

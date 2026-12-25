@@ -9,6 +9,13 @@ import {
   type ReceiptLineItem,
 } from '@/utils/spending';
 import {
+  DEFAULT_GOOGLE_TASKS_PREFIX,
+  pruneImportedTaskIds,
+  type GoogleTasksFilterMode,
+  type GoogleTasksImportConfig,
+  type ImportedGoogleTaskRecord,
+} from '@/utils/google-tasks-import';
+import {
   DEFAULT_SHOPPING_LIST_ID,
   MAX_SHOPPING_LIST_NAME_LENGTH,
   normalizeShoppingListColor,
@@ -937,6 +944,120 @@ export async function saveDriveConnection(db: SQLiteDatabase, connection: DriveC
 
 export async function deleteDriveConnection(db: SQLiteDatabase) {
   await db.runAsync('DELETE FROM app_settings WHERE key = ?', 'drive_connection');
+}
+
+export const GOOGLE_TASKS_IMPORT_SETTING_KEY = 'google_tasks_import';
+export const GOOGLE_TASKS_IMPORTED_IDS_SETTING_KEY = 'google_tasks_imported_ids';
+
+export async function getGoogleTasksImportConfig(
+  db: SQLiteDatabase,
+): Promise<GoogleTasksImportConfig | null> {
+  const setting = await getSetting(db, GOOGLE_TASKS_IMPORT_SETTING_KEY);
+  if (!setting) {
+    return null;
+  }
+
+  try {
+    const value: unknown = JSON.parse(setting.value);
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      return null;
+    }
+
+    const record = value as Record<string, unknown>;
+    const accountEmail =
+      typeof record.accountEmail === 'string' ? record.accountEmail.trim() : '';
+    if (!accountEmail) {
+      return null;
+    }
+
+    const filterMode: GoogleTasksFilterMode =
+      record.filterMode === 'all' ? 'all' : 'prefix';
+    const prefix =
+      typeof record.prefix === 'string' ? record.prefix : DEFAULT_GOOGLE_TASKS_PREFIX;
+    const targetListId =
+      typeof record.targetListId === 'string' && record.targetListId.trim()
+        ? record.targetListId.trim()
+        : DEFAULT_SHOPPING_LIST_ID;
+    const splitMultiItems =
+      typeof record.splitMultiItems === 'boolean' ? record.splitMultiItems : true;
+    const lastImportedAt =
+      typeof record.lastImportedAt === 'string' && record.lastImportedAt.trim()
+        ? record.lastImportedAt.trim()
+        : null;
+    const lastImportedCount =
+      typeof record.lastImportedCount === 'number' &&
+      Number.isFinite(record.lastImportedCount) &&
+      record.lastImportedCount >= 0
+        ? Math.floor(record.lastImportedCount)
+        : 0;
+
+    return {
+      enabled: record.enabled === true,
+      accountEmail,
+      filterMode,
+      prefix,
+      targetListId,
+      splitMultiItems,
+      lastImportedAt,
+      lastImportedCount,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function saveGoogleTasksImportConfig(
+  db: SQLiteDatabase,
+  config: GoogleTasksImportConfig,
+): Promise<void> {
+  await setSetting(db, GOOGLE_TASKS_IMPORT_SETTING_KEY, JSON.stringify(config));
+}
+
+export async function deleteGoogleTasksImportConfig(db: SQLiteDatabase): Promise<void> {
+  await db.runAsync('DELETE FROM app_settings WHERE key = ?', GOOGLE_TASKS_IMPORT_SETTING_KEY);
+}
+
+export async function getImportedGoogleTaskIds(
+  db: SQLiteDatabase,
+): Promise<ImportedGoogleTaskRecord[]> {
+  const setting = await getSetting(db, GOOGLE_TASKS_IMPORTED_IDS_SETTING_KEY);
+  if (!setting) {
+    return [];
+  }
+
+  try {
+    const value: unknown = JSON.parse(setting.value);
+    if (!Array.isArray(value)) {
+      return [];
+    }
+
+    const records: ImportedGoogleTaskRecord[] = [];
+    for (const entry of value) {
+      if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+        continue;
+      }
+      const record = entry as Record<string, unknown>;
+      const taskId = typeof record.taskId === 'string' ? record.taskId.trim() : '';
+      const importedAt =
+        typeof record.importedAt === 'string' ? record.importedAt.trim() : '';
+      if (!taskId || !importedAt) {
+        continue;
+      }
+      records.push({ taskId, importedAt });
+    }
+
+    return pruneImportedTaskIds(records);
+  } catch {
+    return [];
+  }
+}
+
+export async function saveImportedGoogleTaskIds(
+  db: SQLiteDatabase,
+  records: ImportedGoogleTaskRecord[],
+): Promise<void> {
+  const pruned = pruneImportedTaskIds(records);
+  await setSetting(db, GOOGLE_TASKS_IMPORTED_IDS_SETTING_KEY, JSON.stringify(pruned));
 }
 
 export const SELECTED_SHOPPING_LIST_SETTING_KEY = 'selected_shopping_list_id';
